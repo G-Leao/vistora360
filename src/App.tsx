@@ -9,8 +9,10 @@ import Library from './components/Library';
 import Panel from './components/Panel';
 import Viewer from './components/Viewer';
 import Editor from './components/Editor';
+import PublicTour from './components/PublicTour';
 
 type Screen =
+  | { kind: 'public'; slug: string }
   | { kind: 'library' }
   | { kind: 'panel' }
   | { kind: 'viewer'; tourId: string; source: 'local' | 'panel' }
@@ -18,7 +20,10 @@ type Screen =
 
 export default function App() {
   const [tours, setTours] = useState<Tour[]>(() => loadTours());
-  const [screen, setScreen] = useState<Screen>({ kind: 'library' });
+  const [screen, setScreen] = useState<Screen>(() => {
+    const match = window.location.pathname.match(/^\/tour\/([^/]+)\/?$/);
+    return match ? { kind: 'public', slug: decodeURIComponent(match[1]) } : { kind: 'library' };
+  });
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<number | undefined>(undefined);
   const [session, setSession] = useState<Session | null>(() => loadSession());
@@ -35,8 +40,8 @@ export default function App() {
   }, [tours]);
 
   useEffect(() => {
-    if (!session) {
-      setProperties([]);
+    if (!session || screen.kind === 'public') {
+      if (!session) setProperties([]);
       return;
     }
     let cancelled = false;
@@ -180,6 +185,34 @@ export default function App() {
     }
   }
 
+  async function togglePublish(property: ApiProperty) {
+    if (!session) return;
+    const publish = property.status !== 'published';
+    try {
+      const updated = await api.setPublished(session.token, property.id, publish);
+      setProperties((prev) => prev.map((p) => (p.id === property.id ? updated : p)));
+      notify(
+        publish
+          ? `Tour publicado: /tour/${updated.slug} — copie o link e cole no anúncio.`
+          : `"${property.name}" despublicado. O link público saiu do ar.`,
+      );
+    } catch (e) {
+      notify(e instanceof Error ? e.message : 'Não foi possível publicar o tour.');
+    }
+  }
+
+  async function saveContact(patch: {
+    contactEmail: string | null;
+    contactPhone: string | null;
+  }) {
+    if (!session) throw new Error('Entre no painel primeiro.');
+    const agency = await api.updateAgency(session.token, patch);
+    const next = { ...session, agency };
+    saveSession(next);
+    setSession(next);
+    return agency;
+  }
+
   const current =
     screen.kind === 'viewer' || screen.kind === 'editor'
       ? screen.source === 'panel'
@@ -196,7 +229,9 @@ export default function App() {
 
   return (
     <>
-      {screen.kind === 'panel' ? (
+      {screen.kind === 'public' ? (
+        <PublicTour slug={screen.slug} />
+      ) : screen.kind === 'panel' ? (
         <Panel
           session={session}
           properties={properties}
@@ -208,6 +243,9 @@ export default function App() {
           onOpen={(t) => openProperty(t, 'viewer')}
           onEdit={(t) => openProperty(t, 'editor')}
           onDelete={(p) => void deleteProperty(p)}
+          onTogglePublish={(p) => void togglePublish(p)}
+          onSaveContact={saveContact}
+          notify={notify}
           onBackToLocal={() => setScreen({ kind: 'library' })}
         />
       ) : screen.kind === 'library' || !current ? (

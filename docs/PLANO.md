@@ -9,7 +9,7 @@ Stack: React + Vite + TypeScript (front), Node + Express + PostgreSQL (API),
 piloto em custo zero (Vercel + Render + Neon + Supabase Storage quando as fotos
 saírem do JSON).
 
-## Fase 1 — Painel da imobiliária (esta entrega)
+## Fase 1 — Painel da imobiliária (entregue)
 
 - API em `server/`: cadastro da imobiliária, login com JWT, CRUD de imóveis
   isolado por imobiliária (ninguém vê o imóvel do outro).
@@ -19,12 +19,18 @@ saírem do JSON).
   existente), excluir e sincronizar os imóveis com a API.
 - Modo local continua funcionando sem API configurada.
 
-## Fase 2 — Tour público por link
+## Fase 2 — Tour público por link (esta entrega)
 
-- Publicar/despublicar imóvel, página pública `/tour/:slug` sem login,
-  metadados para compartilhar (Open Graph), fotos no Supabase Storage em vez
-  de data URL no JSON.
-- Deploy do piloto: front na Vercel, API no Render, banco no Neon.
+- Publicar/despublicar imóvel no painel (publicar exige cômodos com foto),
+  página pública `/tour/:slug` sem login, bonita no celular, com dados do
+  imóvel, cômodos e contato da imobiliária (e-mail/WhatsApp editáveis).
+- Copiar link, compartilhar no WhatsApp e metadados sociais: tags Open
+  Graph/Twitter na página e endpoint `/share/:slug` na API para prévia em
+  WhatsApp/redes (redireciona a pessoa ao tour; `PUBLIC_WEB_URL` aponta o
+  front). Slug é global e não muda ao renomear imóvel publicado.
+- Pendente do piloto: fotos no Supabase Storage em vez de data URL no JSON e
+  deploy (front na Vercel — `vercel.json` com rewrite de SPA já incluído —,
+  API no Render, banco no Neon).
 
 ## Fase 3 — Planos e assinatura
 

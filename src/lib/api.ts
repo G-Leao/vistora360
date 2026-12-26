@@ -6,10 +6,31 @@ export const API_URL: string =
 
 const SESSION_KEY = 'vistora360:session:v1';
 
+export interface AgencyInfo {
+  id: string;
+  name: string;
+  contactEmail: string | null;
+  contactPhone: string | null;
+}
+
+export interface PublicTour {
+  property: {
+    name: string;
+    description: string | null;
+    slug: string;
+    roomsCount: number;
+    tour: Tour;
+    publishedAt: string | null;
+    createdAt: string;
+    updatedAt: string;
+  };
+  agency: { name: string; contactEmail: string | null; contactPhone: string | null } | null;
+}
+
 export interface Session {
   token: string;
   user: { id: string; name: string; email: string };
-  agency: { id: string; name: string } | null;
+  agency: AgencyInfo | null;
 }
 
 export interface ApiProperty {
@@ -20,6 +41,7 @@ export interface ApiProperty {
   slug: string;
   roomsCount: number;
   tour: Tour;
+  publishedAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -93,5 +115,27 @@ export const api = {
   },
   deleteProperty(token: string, id: string) {
     return request<void>(`/properties/${id}`, { method: 'DELETE' }, token);
+  },
+  async setPublished(token: string, id: string, publish: boolean): Promise<ApiProperty> {
+    const { property } = await request<{ property: ApiProperty }>(
+      `/properties/${id}/${publish ? 'publish' : 'unpublish'}`,
+      { method: 'POST' },
+      token,
+    );
+    return property;
+  },
+  async updateAgency(
+    token: string,
+    patch: { name?: string; contactEmail?: string | null; contactPhone?: string | null },
+  ): Promise<AgencyInfo> {
+    const { agency } = await request<{ agency: AgencyInfo }>(
+      '/agency',
+      { method: 'PATCH', body: JSON.stringify(patch) },
+      token,
+    );
+    return agency;
+  },
+  getPublicTour(slug: string): Promise<PublicTour> {
+    return request<PublicTour>(`/public/tours/${encodeURIComponent(slug)}`);
   },
 };

@@ -1,7 +1,23 @@
 import { useState } from 'react';
-import { Building2, Home, LogIn, LogOut, Pencil, Play, Plus, Trash2, UserPlus } from 'lucide-react';
+import {
+  Building2,
+  Eye,
+  EyeOff,
+  Globe,
+  Home,
+  Link2,
+  LogIn,
+  LogOut,
+  MessageCircle,
+  Pencil,
+  Play,
+  Plus,
+  Trash2,
+  UserPlus,
+} from 'lucide-react';
 import type { Tour } from '../lib/types';
-import type { ApiProperty, Session } from '../lib/api';
+import type { AgencyInfo, ApiProperty, Session } from '../lib/api';
+import { copyText, publicTourUrl, whatsappShareUrl } from '../lib/share';
 
 interface Props {
   session: Session | null;
@@ -19,6 +35,12 @@ interface Props {
   onOpen: (tour: Tour) => void;
   onEdit: (tour: Tour) => void;
   onDelete: (property: ApiProperty) => void;
+  onTogglePublish: (property: ApiProperty) => void;
+  onSaveContact: (patch: {
+    contactEmail: string | null;
+    contactPhone: string | null;
+  }) => Promise<AgencyInfo>;
+  notify: (msg: string) => void;
   onBackToLocal: () => void;
 }
 
@@ -33,6 +55,9 @@ export default function Panel({
   onOpen,
   onEdit,
   onDelete,
+  onTogglePublish,
+  onSaveContact,
+  notify,
   onBackToLocal,
 }: Props) {
   const [mode, setMode] = useState<'login' | 'register'>('login');
@@ -42,6 +67,14 @@ export default function Panel({
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [contactEmail, setContactEmail] = useState('');
+  const [contactPhone, setContactPhone] = useState('');
+  const [contactLoadedFor, setContactLoadedFor] = useState<string | null>(null);
+  if (session?.agency && contactLoadedFor !== session.agency.id) {
+    setContactLoadedFor(session.agency.id);
+    setContactEmail(session.agency.contactEmail ?? '');
+    setContactPhone(session.agency.contactPhone ?? '');
+  }
 
   async function submit() {
     setBusy(true);
@@ -213,13 +246,60 @@ export default function Panel({
                       `${property.roomsCount} cômodo${property.roomsCount === 1 ? '' : 's'}`}
                   </span>
                   <small>
-                    {property.status === 'published' ? 'Publicado' : 'Rascunho'} · /{property.slug}
+                    {property.status === 'published'
+                      ? `Publicado · /tour/${property.slug}`
+                      : `Rascunho · /tour/${property.slug}`}
                   </small>
                 </div>
-                <div className="tour-actions">
+                <div className="tour-actions wrap">
                   <button className="btn small" onClick={() => onEdit(property.tour)}>
                     <Pencil size={15} /> Editar tour
                   </button>
+                  {property.status === 'published' ? (
+                    <>
+                      <button
+                        className="btn small"
+                        onClick={() =>
+                          void copyText(publicTourUrl(property.slug, window.location.origin)).then(
+                            (ok) =>
+                              notify(
+                                ok
+                                  ? 'Link público copiado. Cole no anúncio.'
+                                  : 'Não foi possível copiar o link.',
+                              ),
+                          )
+                        }
+                      >
+                        <Link2 size={15} /> Copiar link
+                      </button>
+                      <a
+                        className="btn small"
+                        href={whatsappShareUrl(
+                          `Visite o imóvel "${property.name}" em 360° pelo celular:`,
+                          publicTourUrl(property.slug, window.location.origin),
+                        )}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        <MessageCircle size={15} /> WhatsApp
+                      </a>
+                      <a
+                        className="btn small"
+                        href={publicTourUrl(property.slug, window.location.origin)}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        <Globe size={15} /> Ver página
+                      </a>
+                      <button className="btn small ghost" onClick={() => onTogglePublish(property)}>
+                        <EyeOff size={15} /> Despublicar
+                      </button>
+                    </>
+                  ) : (
+                    <button className="btn small primary" onClick={() => onTogglePublish(property)}>
+                      <Eye size={15} /> Publicar tour
+                    </button>
+                  )}
                   <button
                     className="icon-btn dark danger"
                     onClick={() => onDelete(property)}
@@ -232,9 +312,51 @@ export default function Panel({
             ))}
           </div>
         )}
+        <section className="panel-contact">
+          <h2>Contato público da imobiliária</h2>
+          <p className="panel-hint">
+            É o contato que aparece na página pública de cada tour publicado.
+          </p>
+          <form
+            className="panel-contact-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void onSaveContact({
+                contactEmail: contactEmail.trim() || null,
+                contactPhone: contactPhone.trim() || null,
+              })
+                .then(() => notify('Contato público atualizado.'))
+                .catch((err: unknown) =>
+                  notify(err instanceof Error ? err.message : 'Não foi possível salvar o contato.'),
+                );
+            }}
+          >
+            <label>
+              E-mail de contato
+              <input
+                type="email"
+                value={contactEmail}
+                onChange={(e) => setContactEmail(e.target.value)}
+                placeholder="vendas@suaimobiliaria.com.br"
+              />
+            </label>
+            <label>
+              WhatsApp (com DDD)
+              <input
+                type="tel"
+                value={contactPhone}
+                onChange={(e) => setContactPhone(e.target.value)}
+                placeholder="(42) 99999-0000"
+              />
+            </label>
+            <button className="btn primary" type="submit">
+              Salvar contato
+            </button>
+          </form>
+        </section>
       </main>
       <footer className="library-footer">
-        Vistora360 · painel da imobiliária · os imóveis ficam salvos na sua conta
+        Vistora360 · painel da imobiliária · publique o tour e cole o link no anúncio
       </footer>
     </div>
   );

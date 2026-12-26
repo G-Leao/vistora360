@@ -16,11 +16,13 @@ import PlanView from './PlanView';
 
 interface Props {
   tour: Tour;
-  onBack: () => void;
-  onEdit: () => void;
+  onBack?: () => void;
+  onEdit?: () => void;
+  /** Dentro da página pública (não tela cheia fixa). */
+  embedded?: boolean;
 }
 
-export default function Viewer({ tour, onBack, onEdit }: Props) {
+export default function Viewer({ tour, onBack, onEdit, embedded }: Props) {
   const [roomId, setRoomId] = useState(tour.rooms[0]?.id ?? '');
   const room = tour.rooms.find((r) => r.id === roomId) ?? tour.rooms[0];
   const [camera, setCamera] = useState<CameraState>({
@@ -69,18 +71,22 @@ export default function Viewer({ tour, onBack, onEdit }: Props) {
     return (
       <div className="empty-screen">
         <p>Este tour ainda não tem cômodos.</p>
-        <button className="btn primary" onClick={onEdit}>
-          <Pencil size={18} /> Abrir editor
-        </button>
-        <button className="btn ghost" onClick={onBack}>
-          <ArrowLeft size={18} /> Voltar
-        </button>
+        {onEdit && (
+          <button className="btn primary" onClick={onEdit}>
+            <Pencil size={18} /> Abrir editor
+          </button>
+        )}
+        {onBack && (
+          <button className="btn ghost" onClick={onBack}>
+            <ArrowLeft size={18} /> Voltar
+          </button>
+        )}
       </div>
     );
   }
 
   return (
-    <div className="viewer" ref={stageRef}>
+    <div className={`viewer${embedded ? ' embedded' : ''}`} ref={stageRef}>
       <Panorama
         image={room.image}
         camera={camera}
@@ -111,9 +117,11 @@ export default function Viewer({ tour, onBack, onEdit }: Props) {
       </div>
 
       <header className="viewer-header">
-        <button className="icon-btn" onClick={onBack} aria-label="Voltar para a biblioteca">
-          <ArrowLeft size={20} />
-        </button>
+        {onBack && (
+          <button className="icon-btn" onClick={onBack} aria-label="Voltar para a biblioteca">
+            <ArrowLeft size={20} />
+          </button>
+        )}
         <div className="viewer-title">
           <strong>{tour.name}</strong>
           <span>
@@ -121,9 +129,11 @@ export default function Viewer({ tour, onBack, onEdit }: Props) {
             {room.description ? ` · ${room.description}` : ''}
           </span>
         </div>
-        <button className="icon-btn" onClick={onEdit} aria-label="Editar tour">
-          <Pencil size={19} />
-        </button>
+        {onEdit && (
+          <button className="icon-btn" onClick={onEdit} aria-label="Editar tour">
+            <Pencil size={19} />
+          </button>
+        )}
       </header>
 
       <div className="viewer-controls">

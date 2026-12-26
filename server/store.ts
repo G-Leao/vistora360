@@ -4,6 +4,10 @@ import pg from 'pg';
 export interface Agency {
   id: string;
   name: string;
+  /** E-mail exibido na página pública do tour. */
+  contactEmail: string | null;
+  /** Telefone/WhatsApp exibido na página pública (só dígitos ou formatado). */
+  contactPhone: string | null;
   createdAt: string;
 }
 
@@ -26,12 +30,17 @@ export interface PropertyRecord {
   status: PropertyStatus;
   slug: string;
   tour: unknown;
+  publishedAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
 
 export interface Store {
-  createAgency(name: string): Promise<Agency>;
+  createAgency(name: string, contactEmail?: string | null): Promise<Agency>;
+  updateAgency(
+    id: string,
+    patch: Partial<Pick<Agency, 'name' | 'contactEmail' | 'contactPhone'>>,
+  ): Promise<Agency | null>;
   createUser(input: Omit<User, 'id' | 'createdAt'>): Promise<User>;
   findUserByEmail(email: string): Promise<User | null>;
   findUserById(id: string): Promise<User | null>;
@@ -39,15 +48,21 @@ export interface Store {
   listProperties(agencyId: string): Promise<PropertyRecord[]>;
   getProperty(agencyId: string, id: string): Promise<PropertyRecord | null>;
   createProperty(
-    input: Omit<PropertyRecord, 'id' | 'createdAt' | 'updatedAt'>,
+    input: Omit<PropertyRecord, 'id' | 'createdAt' | 'updatedAt' | 'publishedAt'> & {
+      publishedAt?: string | null;
+    },
   ): Promise<PropertyRecord>;
   updateProperty(
     agencyId: string,
     id: string,
-    patch: Partial<Pick<PropertyRecord, 'name' | 'description' | 'status' | 'slug' | 'tour'>>,
+    patch: Partial<
+      Pick<PropertyRecord, 'name' | 'description' | 'status' | 'slug' | 'tour' | 'publishedAt'>
+    >,
   ): Promise<PropertyRecord | null>;
   deleteProperty(agencyId: string, id: string): Promise<boolean>;
-  slugTaken(agencyId: string, slug: string, exceptId?: string): Promise<boolean>;
+  /** Slug é global: a página pública é /tour/:slug, sem a imobiliária no caminho. */
+  slugTaken(slug: string, exceptId?: string): Promise<boolean>;
+  getPublishedBySlug(slug: string): Promise<PropertyRecord | null>;
 }
 
 const now = () => new Date().toISOString();
@@ -57,10 +72,26 @@ export class MemoryStore implements Store {
   users = new Map<string, User>();
   properties = new Map<string, PropertyRecord>();
 
-  async createAgency(name: string) {
-    const agency = { id: randomUUID(), name, createdAt: now() };
+  async createAgency(name: string, contactEmail: string | null = null) {
+    const agency: Agency = {
+      id: randomUUID(),
+      name,
+      contactEmail,
+      contactPhone: null,
+      createdAt: now(),
+    };
     this.agencies.set(agency.id, agency);
     return agency;
+  }
+  async updateAgency(
+    id: string,
+    patch: Partial<Pick<Agency, 'name' | 'contactEmail' | 'contactPhone'>>,
+  ) {
+    const current = this.agencies.get(id);
+    if (!current) return null;
+    const updated = { ...current, ...patch };
+    this.agencies.set(id, updated);
+    return updated;
   }
   async createUser(input: Omit<User, 'id' | 'createdAt'>) {
     const user = { ...input, id: randomUUID(), createdAt: now() };
@@ -85,16 +116,28 @@ export class MemoryStore implements Store {
     const p = this.properties.get(id);
     return p && p.agencyId === agencyId ? p : null;
   }
-  async createProperty(input: Omit<PropertyRecord, 'id' | 'createdAt' | 'updatedAt'>) {
+  async createProperty(
+    input: Omit<PropertyRecord, 'id' | 'createdAt' | 'updatedAt' | 'publishedAt'> & {
+      publishedAt?: string | null;
+    },
+  ) {
     const ts = now();
-    const property = { ...input, id: randomUUID(), createdAt: ts, updatedAt: ts };
+    const property: PropertyRecord = {
+      ...input,
+      publishedAt: input.publishedAt ?? (input.status === 'published' ? ts : null),
+      id: randomUUID(),
+      createdAt: ts,
+      updatedAt: ts,
+    };
     this.properties.set(property.id, property);
     return property;
   }
   async updateProperty(
     agencyId: string,
     id: string,
-    patch: Partial<Pick<PropertyRecord, 'name' | 'description' | 'status' | 'slug' | 'tour'>>,
+    patch: Partial<
+      Pick<PropertyRecord, 'name' | 'description' | 'status' | 'slug' | 'tour' | 'publishedAt'>
+    >,
   ) {
     const current = await this.getProperty(agencyId, id);
     if (!current) return null;
@@ -106,9 +149,14 @@ export class MemoryStore implements Store {
     if (!(await this.getProperty(agencyId, id))) return false;
     return this.properties.delete(id);
   }
-  async slugTaken(agencyId: string, slug: string, exceptId?: string) {
-    return [...this.properties.values()].some(
-      (p) => p.agencyId === agencyId && p.slug === slug && p.id !== exceptId,
+  async slugTaken(slug: string, exceptId?: string) {
+    return [...this.properties.values()].some((p) => p.slug === slug && p.id !== exceptId);
+  }
+  async getPublishedBySlug(slug: string) {
+    return (
+      [...this.properties.values()].find(
+        (p) => p.slug === slug && p.status === 'published',
+      ) ?? null
     );
   }
 }
@@ -117,6 +165,8 @@ const SCHEMA = `
 CREATE TABLE IF NOT EXISTS agencies (
   id UUID PRIMARY KEY, name TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE agencies ADD COLUMN IF NOT EXISTS contact_email TEXT;
+ALTER TABLE agencies ADD COLUMN IF NOT EXISTS contact_phone TEXT;
 CREATE TABLE IF NOT EXISTS users (
   id UUID PRIMARY KEY,
   agency_id UUID NOT NULL REFERENCES agencies(id) ON DELETE CASCADE,
@@ -133,12 +183,20 @@ CREATE TABLE IF NOT EXISTS properties (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (agency_id, slug)
 );
+ALTER TABLE properties ADD COLUMN IF NOT EXISTS published_at TIMESTAMPTZ;
+DO $$ BEGIN
+  CREATE UNIQUE INDEX IF NOT EXISTS properties_slug_unique ON properties (slug);
+EXCEPTION WHEN unique_violation THEN
+  RAISE NOTICE 'slugs duplicados entre imobiliarias: indice global nao criado';
+END $$;
 `;
 
 type Row = Record<string, unknown>;
 const agencyOf = (r: Row): Agency => ({
   id: String(r.id),
   name: String(r.name),
+  contactEmail: (r.contact_email as string | null) ?? null,
+  contactPhone: (r.contact_phone as string | null) ?? null,
   createdAt: new Date(r.created_at as string).toISOString(),
 });
 const userOf = (r: Row): User => ({
@@ -157,6 +215,7 @@ const propertyOf = (r: Row): PropertyRecord => ({
   status: r.status as PropertyStatus,
   slug: String(r.slug),
   tour: r.tour,
+  publishedAt: r.published_at ? new Date(r.published_at as string).toISOString() : null,
   createdAt: new Date(r.created_at as string).toISOString(),
   updatedAt: new Date(r.updated_at as string).toISOString(),
 });
@@ -175,12 +234,25 @@ export class PgStore implements Store {
     return this.pool.query(text, params as never[]);
   }
 
-  async createAgency(name: string) {
+  async createAgency(name: string, contactEmail: string | null = null) {
     const { rows } = await this.q(
-      'INSERT INTO agencies (id, name) VALUES ($1, $2) RETURNING *',
-      [randomUUID(), name],
+      'INSERT INTO agencies (id, name, contact_email) VALUES ($1, $2, $3) RETURNING *',
+      [randomUUID(), name, contactEmail],
     );
     return agencyOf(rows[0]);
+  }
+  async updateAgency(
+    id: string,
+    patch: Partial<Pick<Agency, 'name' | 'contactEmail' | 'contactPhone'>>,
+  ) {
+    const current = await this.findAgencyById(id);
+    if (!current) return null;
+    const next = { ...current, ...patch };
+    const { rows } = await this.q(
+      'UPDATE agencies SET name=$2, contact_email=$3, contact_phone=$4 WHERE id=$1 RETURNING *',
+      [id, next.name, next.contactEmail, next.contactPhone],
+    );
+    return rows[0] ? agencyOf(rows[0]) : null;
   }
   async createUser(input: Omit<User, 'id' | 'createdAt'>) {
     const { rows } = await this.q(
@@ -215,10 +287,14 @@ export class PgStore implements Store {
     );
     return rows[0] ? propertyOf(rows[0]) : null;
   }
-  async createProperty(input: Omit<PropertyRecord, 'id' | 'createdAt' | 'updatedAt'>) {
+  async createProperty(
+    input: Omit<PropertyRecord, 'id' | 'createdAt' | 'updatedAt' | 'publishedAt'> & {
+      publishedAt?: string | null;
+    },
+  ) {
     const { rows } = await this.q(
-      `INSERT INTO properties (id, agency_id, name, description, status, slug, tour)
-       VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+      `INSERT INTO properties (id, agency_id, name, description, status, slug, tour, published_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
       [
         randomUUID(),
         input.agencyId,
@@ -227,6 +303,7 @@ export class PgStore implements Store {
         input.status,
         input.slug,
         JSON.stringify(input.tour),
+        input.publishedAt ?? (input.status === 'published' ? new Date().toISOString() : null),
       ],
     );
     return propertyOf(rows[0]);
@@ -234,13 +311,15 @@ export class PgStore implements Store {
   async updateProperty(
     agencyId: string,
     id: string,
-    patch: Partial<Pick<PropertyRecord, 'name' | 'description' | 'status' | 'slug' | 'tour'>>,
+    patch: Partial<
+      Pick<PropertyRecord, 'name' | 'description' | 'status' | 'slug' | 'tour' | 'publishedAt'>
+    >,
   ) {
     const current = await this.getProperty(agencyId, id);
     if (!current) return null;
     const next = { ...current, ...patch };
     const { rows } = await this.q(
-      `UPDATE properties SET name=$3, description=$4, status=$5, slug=$6, tour=$7, updated_at=now()
+      `UPDATE properties SET name=$3, description=$4, status=$5, slug=$6, tour=$7, published_at=$8, updated_at=now()
        WHERE agency_id=$1 AND id=$2 RETURNING *`,
       [
         agencyId,
@@ -250,6 +329,7 @@ export class PgStore implements Store {
         next.status,
         next.slug,
         JSON.stringify(next.tour),
+        next.publishedAt,
       ],
     );
     return rows[0] ? propertyOf(rows[0]) : null;
@@ -261,11 +341,18 @@ export class PgStore implements Store {
     );
     return (rowCount ?? 0) > 0;
   }
-  async slugTaken(agencyId: string, slug: string, exceptId?: string) {
-    const { rows } = await this.q(
-      'SELECT 1 FROM properties WHERE agency_id = $1 AND slug = $2 AND id <> $3',
-      [agencyId, slug, exceptId ?? '00000000-0000-0000-0000-000000000000'],
-    );
+  async slugTaken(slug: string, exceptId?: string) {
+    const { rows } = await this.q('SELECT 1 FROM properties WHERE slug = $1 AND id <> $2', [
+      slug,
+      exceptId ?? '00000000-0000-0000-0000-000000000000',
+    ]);
     return rows.length > 0;
+  }
+  async getPublishedBySlug(slug: string) {
+    const { rows } = await this.q(
+      "SELECT * FROM properties WHERE slug = $1 AND status = 'published'",
+      [slug],
+    );
+    return rows[0] ? propertyOf(rows[0]) : null;
   }
 }

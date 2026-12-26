@@ -393,3 +393,42 @@ h1, h2, .brand h1 { font-family: 'Bricolage Grotesque', 'Manrope', sans-serif; }
 .public-contact .btn-row { margin-top: 12px; }
 .public-contact a.btn { text-decoration: none; }
 .library-footer a { color: var(--accent); font-weight: 700; }
+
+/* ---------- Fase 3: planos e assinatura ---------- */
+.panel-plans { margin-top: 36px; }
+.panel-plans h2 { font-size: 20px; margin: 0 0 14px; }
+.plan-current {
+  display: flex; flex-direction: column; gap: 10px;
+  background: var(--ink-2); border: 1px solid var(--line);
+  border-radius: var(--radius); padding: 18px 20px; margin-bottom: 14px;
+}
+.plan-current strong { display: inline-flex; align-items: center; gap: 8px; font-size: 17px; }
+.plan-current span { display: block; color: var(--muted); font-size: 14px; margin-top: 4px; }
+.plan-current .btn { align-self: flex-start; }
+.plan-usage {
+  height: 8px; border-radius: 999px; overflow: hidden;
+  background: rgba(244, 239, 230, 0.12);
+}
+.plan-usage span { display: block; height: 100%; margin: 0; background: var(--accent); border-radius: 999px; }
+.plan-demo-note { margin-bottom: 14px; }
+.plan-grid { display: grid; gap: 14px; }
+@media (min-width: 860px) { .plan-grid { grid-template-columns: repeat(3, 1fr); } }
+.plan-card {
+  position: relative; display: flex; flex-direction: column; gap: 8px;
+  background: var(--ink-2); border: 1px solid var(--line);
+  border-radius: var(--radius); padding: 22px;
+}
+.plan-card.highlighted { border-color: rgba(217, 138, 86, 0.65); }
+.plan-badge {
+  position: absolute; top: -11px; right: 16px;
+  background: var(--accent); color: var(--ink);
+  font-size: 11.5px; font-weight: 800; letter-spacing: 0.03em;
+  padding: 4px 10px; border-radius: 999px; text-transform: uppercase;
+}
+.plan-card h3 { margin: 0; font-size: 19px; }
+.plan-tagline { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.45; }
+.plan-price { margin: 6px 0 0; font-size: 30px; font-weight: 800; letter-spacing: -0.02em; }
+.plan-price span { font-size: 14px; font-weight: 600; color: var(--muted); }
+.plan-card ul { list-style: none; margin: 8px 0 14px; padding: 0; display: grid; gap: 9px; flex: 1; }
+.plan-card li { display: flex; gap: 8px; align-items: flex-start; color: var(--cream); font-size: 14px; line-height: 1.4; }
+.plan-card li svg { color: var(--accent-2); flex-shrink: 0; margin-top: 2px; }

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
+import { trialSubscription, type Subscription } from './plans.js';
 
 export interface Agency {
   id: string;
@@ -8,6 +9,7 @@ export interface Agency {
   contactEmail: string | null;
   /** Telefone/WhatsApp exibido na página pública (só dígitos ou formatado). */
   contactPhone: string | null;
+  subscription: Subscription;
   createdAt: string;
 }
 
@@ -41,6 +43,7 @@ export interface Store {
     id: string,
     patch: Partial<Pick<Agency, 'name' | 'contactEmail' | 'contactPhone'>>,
   ): Promise<Agency | null>;
+  updateSubscription(id: string, subscription: Subscription): Promise<Agency | null>;
   createUser(input: Omit<User, 'id' | 'createdAt'>): Promise<User>;
   findUserByEmail(email: string): Promise<User | null>;
   findUserById(id: string): Promise<User | null>;
@@ -78,6 +81,7 @@ export class MemoryStore implements Store {
       name,
       contactEmail,
       contactPhone: null,
+      subscription: trialSubscription(),
       createdAt: now(),
     };
     this.agencies.set(agency.id, agency);
@@ -90,6 +94,13 @@ export class MemoryStore implements Store {
     const current = this.agencies.get(id);
     if (!current) return null;
     const updated = { ...current, ...patch };
+    this.agencies.set(id, updated);
+    return updated;
+  }
+  async updateSubscription(id: string, subscription: Subscription) {
+    const current = this.agencies.get(id);
+    if (!current) return null;
+    const updated = { ...current, subscription };
     this.agencies.set(id, updated);
     return updated;
   }
@@ -167,6 +178,7 @@ CREATE TABLE IF NOT EXISTS agencies (
 );
 ALTER TABLE agencies ADD COLUMN IF NOT EXISTS contact_email TEXT;
 ALTER TABLE agencies ADD COLUMN IF NOT EXISTS contact_phone TEXT;
+ALTER TABLE agencies ADD COLUMN IF NOT EXISTS subscription JSONB;
 CREATE TABLE IF NOT EXISTS users (
   id UUID PRIMARY KEY,
   agency_id UUID NOT NULL REFERENCES agencies(id) ON DELETE CASCADE,
@@ -197,6 +209,7 @@ const agencyOf = (r: Row): Agency => ({
   name: String(r.name),
   contactEmail: (r.contact_email as string | null) ?? null,
   contactPhone: (r.contact_phone as string | null) ?? null,
+  subscription: (r.subscription as Subscription | null) ?? trialSubscription(),
   createdAt: new Date(r.created_at as string).toISOString(),
 });
 const userOf = (r: Row): User => ({
@@ -236,8 +249,8 @@ export class PgStore implements Store {
 
   async createAgency(name: string, contactEmail: string | null = null) {
     const { rows } = await this.q(
-      'INSERT INTO agencies (id, name, contact_email) VALUES ($1, $2, $3) RETURNING *',
-      [randomUUID(), name, contactEmail],
+      'INSERT INTO agencies (id, name, contact_email, subscription) VALUES ($1, $2, $3, $4) RETURNING *',
+      [randomUUID(), name, contactEmail, JSON.stringify(trialSubscription())],
     );
     return agencyOf(rows[0]);
   }
@@ -251,6 +264,13 @@ export class PgStore implements Store {
     const { rows } = await this.q(
       'UPDATE agencies SET name=$2, contact_email=$3, contact_phone=$4 WHERE id=$1 RETURNING *',
       [id, next.name, next.contactEmail, next.contactPhone],
+    );
+    return rows[0] ? agencyOf(rows[0]) : null;
+  }
+  async updateSubscription(id: string, subscription: Subscription) {
+    const { rows } = await this.q(
+      'UPDATE agencies SET subscription=$2 WHERE id=$1 RETURNING *',
+      [id, JSON.stringify(subscription)],
     );
     return rows[0] ? agencyOf(rows[0]) : null;
   }

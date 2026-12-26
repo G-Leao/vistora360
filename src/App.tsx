@@ -4,7 +4,14 @@ import { demoTour } from './lib/demo';
 import { createTour, duplicateTour, exportTour, importTour } from './lib/tour';
 import { loadTours, saveTours } from './lib/storage';
 import { downloadTextFile, slugify } from './lib/image';
-import { api, loadSession, saveSession, type ApiProperty, type Session } from './lib/api';
+import {
+  api,
+  loadSession,
+  saveSession,
+  type ApiProperty,
+  type BillingInfo,
+  type Session,
+} from './lib/api';
 import Library from './components/Library';
 import Panel from './components/Panel';
 import Viewer from './components/Viewer';
@@ -30,6 +37,7 @@ export default function App() {
   const [properties, setProperties] = useState<ApiProperty[]>([]);
   const [panelLoading, setPanelLoading] = useState(false);
   const [panelTour, setPanelTour] = useState<Tour | null>(null);
+  const [billing, setBilling] = useState<BillingInfo | null>(null);
   const syncTimer = useRef<number | undefined>(undefined);
 
   useEffect(() => {
@@ -46,6 +54,14 @@ export default function App() {
     }
     let cancelled = false;
     setPanelLoading(true);
+    api
+      .getBilling(session.token)
+      .then((info) => {
+        if (!cancelled) setBilling(info);
+      })
+      .catch(() => {
+        if (!cancelled) setBilling(null);
+      });
     api
       .listProperties(session.token)
       .then((list) => {
@@ -148,6 +164,7 @@ export default function App() {
   function handleLogout() {
     saveSession(null);
     setSession(null);
+    setBilling(null);
     setPanelTour(null);
     setScreen({ kind: 'library' });
   }
@@ -196,9 +213,27 @@ export default function App() {
           ? `Tour publicado: /tour/${updated.slug} — copie o link e cole no anúncio.`
           : `"${property.name}" despublicado. O link público saiu do ar.`,
       );
+      void api.getBilling(session.token).then(setBilling).catch(() => undefined);
     } catch (e) {
       notify(e instanceof Error ? e.message : 'Não foi possível publicar o tour.');
     }
+  }
+
+  async function handleCheckout(planId: string) {
+    if (!session) return;
+    const result = await api.checkout(session.token, planId);
+    if (result.checkoutUrl) {
+      window.location.href = result.checkoutUrl;
+      return;
+    }
+    notify(result.message);
+  }
+
+  async function handleCancelSubscription() {
+    if (!session) return;
+    const result = await api.cancelSubscription(session.token);
+    notify(result.message);
+    void api.getBilling(session.token).then(setBilling).catch(() => undefined);
   }
 
   async function saveContact(patch: {
@@ -245,6 +280,9 @@ export default function App() {
           onDelete={(p) => void deleteProperty(p)}
           onTogglePublish={(p) => void togglePublish(p)}
           onSaveContact={saveContact}
+          billing={billing}
+          onCheckout={handleCheckout}
+          onCancelSubscription={handleCancelSubscription}
           notify={notify}
           onBackToLocal={() => setScreen({ kind: 'library' })}
         />

@@ -19,7 +19,7 @@ saírem do JSON).
   existente), excluir e sincronizar os imóveis com a API.
 - Modo local continua funcionando sem API configurada.
 
-## Fase 2 — Tour público por link (esta entrega)
+## Fase 2 — Tour público por link (entregue)
 
 - Publicar/despublicar imóvel no painel (publicar exige cômodos com foto),
   página pública `/tour/:slug` sem login, bonita no celular, com dados do
@@ -32,11 +32,20 @@ saírem do JSON).
   deploy (front na Vercel — `vercel.json` com rewrite de SPA já incluído —,
   API no Render, banco no Neon).
 
-## Fase 3 — Planos e assinatura
+## Fase 3 — Planos e assinatura (esta entrega)
 
-- Limites por plano (imóveis ativos, membros da equipe), cobrança recorrente,
-  página de planos e bloqueio gracioso ao atingir o limite.
-- Equipe: convites e papéis (dono, corretor, editor).
+- Planos Essencial (5 imóveis publicados, R$ 49,90/mês), Profissional
+  (20, R$ 119,90/mês) e Imobiliária (sem limite, R$ 249,90/mês). Conta nova
+  entra no Essencial em teste de 14 dias; rascunho não consome plano.
+- Limite aplicado na API ao publicar (403 `PLAN_LIMIT_REACHED` com mensagem
+  clara e uso atual), página de planos no painel com estado da assinatura,
+  uso do limite e cancelamento da renovação.
+- Checkout preparado para o Mercado Pago (assinatura recorrente via
+  preapproval, webhook que confirma no provedor antes de ativar o plano).
+  Sem `MERCADO_PAGO_ACCESS_TOKEN`, modo demonstração honesto: nenhuma
+  cobrança, nenhum link fake, plano não muda.
+- Fica para depois: equipe (convites e papéis dono/corretor/editor) e
+  ativar a chave real do Mercado Pago no piloto.
 
 ## Fase 4 — Métricas e captação
 

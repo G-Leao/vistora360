@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import {
   Building2,
+  Check,
+  CreditCard,
   Eye,
   EyeOff,
   Globe,
@@ -16,7 +18,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 import type { Tour } from '../lib/types';
-import type { AgencyInfo, ApiProperty, Session } from '../lib/api';
+import type { AgencyInfo, ApiProperty, BillingInfo, Session } from '../lib/api';
 import { copyText, publicTourUrl, whatsappShareUrl } from '../lib/share';
 
 interface Props {
@@ -40,6 +42,9 @@ interface Props {
     contactEmail: string | null;
     contactPhone: string | null;
   }) => Promise<AgencyInfo>;
+  billing: BillingInfo | null;
+  onCheckout: (planId: string) => Promise<void>;
+  onCancelSubscription: () => Promise<void>;
   notify: (msg: string) => void;
   onBackToLocal: () => void;
 }
@@ -57,6 +62,9 @@ export default function Panel({
   onDelete,
   onTogglePublish,
   onSaveContact,
+  billing,
+  onCheckout,
+  onCancelSubscription,
   notify,
   onBackToLocal,
 }: Props) {
@@ -70,6 +78,7 @@ export default function Panel({
   const [contactEmail, setContactEmail] = useState('');
   const [contactPhone, setContactPhone] = useState('');
   const [contactLoadedFor, setContactLoadedFor] = useState<string | null>(null);
+  const [checkoutBusy, setCheckoutBusy] = useState<string | null>(null);
   if (session?.agency && contactLoadedFor !== session.agency.id) {
     setContactLoadedFor(session.agency.id);
     setContactEmail(session.agency.contactEmail ?? '');
@@ -312,6 +321,126 @@ export default function Panel({
             ))}
           </div>
         )}
+
+        <section className="panel-plans">
+          <h2>Plano e assinatura</h2>
+          {!billing ? (
+            <p className="panel-hint">Carregando plano da conta…</p>
+          ) : (
+            <>
+              <div className="plan-current">
+                <div>
+                  <strong>
+                    <CreditCard size={17} /> Plano {billing.plan.name}
+                  </strong>
+                  <span>
+                    {billing.subscription.status === 'trial'
+                      ? `Período de teste${billing.subscription.currentPeriodEnd ? ` até ${new Date(billing.subscription.currentPeriodEnd).toLocaleDateString('pt-BR')}` : ''}`
+                      : billing.subscription.status === 'active'
+                        ? billing.subscription.cancelAtPeriodEnd
+                          ? 'Ativo, com cancelamento agendado para o fim do período'
+                          : 'Assinatura ativa'
+                        : billing.subscription.status === 'past_due'
+                          ? 'Pagamento pendente — regularize para voltar a publicar'
+                          : 'Assinatura cancelada'}
+                  </span>
+                  <span>
+                    {billing.usage.published} de{' '}
+                    {billing.usage.limit === null ? '∞' : billing.usage.limit} imóveis publicados
+                  </span>
+                </div>
+                {billing.usage.limit !== null && (
+                  <div
+                    className="plan-usage"
+                    role="progressbar"
+                    aria-valuenow={billing.usage.published}
+                    aria-valuemin={0}
+                    aria-valuemax={billing.usage.limit}
+                    aria-label="Imóveis publicados no plano"
+                  >
+                    <span
+                      style={{
+                        width: `${Math.min(100, (billing.usage.published / billing.usage.limit) * 100)}%`,
+                      }}
+                    />
+                  </div>
+                )}
+                {!billing.subscription.cancelAtPeriodEnd &&
+                  billing.subscription.status !== 'canceled' && (
+                    <button
+                      className="btn small ghost"
+                      onClick={() =>
+                        void onCancelSubscription().catch((err: unknown) =>
+                          notify(
+                            err instanceof Error ? err.message : 'Não foi possível cancelar.',
+                          ),
+                        )
+                      }
+                    >
+                      Cancelar renovação
+                    </button>
+                  )}
+              </div>
+              {billing.checkout.mode === 'demo' && (
+                <p className="panel-hint plan-demo-note">
+                  Pagamento em modo demonstração: escolher um plano não cobra nada e não muda o
+                  plano da conta até o Mercado Pago ser conectado com a chave real.
+                </p>
+              )}
+              <div className="plan-grid">
+                {billing.plans.map((plan) => {
+                  const current = plan.id === billing.plan.id;
+                  return (
+                    <article
+                      key={plan.id}
+                      className={plan.highlighted ? 'plan-card highlighted' : 'plan-card'}
+                    >
+                      {plan.highlighted && <span className="plan-badge">Mais escolhido</span>}
+                      <h3>{plan.name}</h3>
+                      <p className="plan-tagline">{plan.tagline}</p>
+                      <p className="plan-price">
+                        {(plan.priceCents / 100).toLocaleString('pt-BR', {
+                          style: 'currency',
+                          currency: 'BRL',
+                        })}
+                        <span>/mês</span>
+                      </p>
+                      <ul>
+                        {plan.features.map((feature) => (
+                          <li key={feature}>
+                            <Check size={15} /> {feature}
+                          </li>
+                        ))}
+                      </ul>
+                      <button
+                        className={current ? 'btn block' : 'btn primary block'}
+                        disabled={current || checkoutBusy !== null}
+                        onClick={() => {
+                          setCheckoutBusy(plan.id);
+                          void onCheckout(plan.id)
+                            .catch((err: unknown) =>
+                              notify(
+                                err instanceof Error
+                                  ? err.message
+                                  : 'Não foi possível abrir o checkout.',
+                              ),
+                            )
+                            .finally(() => setCheckoutBusy(null));
+                        }}
+                      >
+                        {current
+                          ? 'Plano atual'
+                          : checkoutBusy === plan.id
+                            ? 'Abrindo checkout…'
+                            : `Assinar ${plan.name}`}
+                      </button>
+                    </article>
+                  );
+                })}
+              </div>
+            </>
+          )}
+        </section>
         <section className="panel-contact">
           <h2>Contato público da imobiliária</h2>
           <p className="panel-hint">

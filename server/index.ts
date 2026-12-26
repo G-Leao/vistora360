@@ -1,6 +1,7 @@
 import bcrypt from 'bcryptjs';
 import { createApp } from './app.js';
 import { MemoryStore, PgStore, type Store } from './store.js';
+import { billingProviderFromEnv } from './billing.js';
 
 const port = Number(process.env.PORT ?? 3333);
 const jwtSecret = process.env.JWT_SECRET ?? 'vistora360-dev-secret-change-me';
@@ -24,6 +25,14 @@ if (process.env.DATABASE_URL) {
       passwordHash: await bcrypt.hash('Demo@2026', 10),
     });
     await store.updateAgency(agency.id, { contactPhone: '+55 42 99999-0000' });
+    await store.updateSubscription(agency.id, {
+      planId: 'profissional',
+      status: 'active',
+      currentPeriodEnd: null,
+      cancelAtPeriodEnd: false,
+      provider: null,
+      providerSubscriptionId: null,
+    });
     const room = (
       id: string, name: string, description: string, planX: number, planY: number,
       entryYaw: number, planAngle: number,
@@ -64,6 +73,6 @@ if (process.env.DATABASE_URL) {
   }
 }
 
-createApp(store, jwtSecret, { publicWebUrl: process.env.PUBLIC_WEB_URL }).listen(port, () => {
+createApp(store, jwtSecret, { publicWebUrl: process.env.PUBLIC_WEB_URL, billing: billingProviderFromEnv() }).listen(port, () => {
   console.log(`[vistora360] API em http://localhost:${port}/api/v1`);
 });

@@ -2,12 +2,12 @@
 
 **Visitas virtuais 360° a partir da planta baixa do imóvel.**
 
-Carregue a planta, adicione a foto 360° de cada cômodo, ligue as portas — e qualquer pessoa pode andar pela casa pelo celular, tocando nos marcadores da planta ou nas passagens dentro das fotos. Sem instalar nada, sem backend: os tours ficam salvos no aparelho e podem ser exportados em um arquivo para compartilhar.
+Carregue a planta, adicione a foto 360° de cada cômodo, ligue as portas — e qualquer pessoa pode andar pela casa pelo celular, tocando nos marcadores da planta ou nas passagens dentro das fotos. Sem instalar nada: no modo local os tours ficam salvos no aparelho e podem ser exportados em um arquivo; no painel da imobiliária, cada imóvel fica salvo na conta da empresa.
 
 ![React](https://img.shields.io/badge/React-19-61dafb?logo=react&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5-3178c6?logo=typescript&logoColor=white)
 ![Vite](https://img.shields.io/badge/Vite-6-646cff?logo=vite&logoColor=white)
-![Testes](https://img.shields.io/badge/testes-17%20passando-brightgreen)
+![Testes](https://img.shields.io/badge/testes-21%20passando-brightgreen)
 ![Licença](https://img.shields.io/badge/licen%C3%A7a-MIT-blue)
 
 ## O que ele faz
@@ -19,6 +19,7 @@ Carregue a planta, adicione a foto 360° de cada cômodo, ligue as portas — e 
 - **Casa de demonstração** — o Apartamento Aurora vem pronto (4 cômodos) para testar na hora.
 - **Persistência local** — tours salvos no navegador (localStorage), com fotos reduzidas automaticamente para caber no armazenamento.
 - **Exportar / importar** — o tour inteiro vira um arquivo `.vistora360.json` que pode ser enviado e aberto em outro aparelho.
+- **Painel da imobiliária (Fase 1)** — cadastro da empresa, login e CRUD de imóveis na API (Node + Express + PostgreSQL), com o editor 360° sincronizando na conta. Plano completo em [docs/PLANO.md](docs/PLANO.md).
 - **Mobile-first** — pensado para o celular: gestos de toque, barra de cômodos, planta em folha deslizante.
 
 ## Como rodar
@@ -34,6 +35,15 @@ npm run dev
 
 Abra o endereço que o Vite mostrar (geralmente `http://localhost:5173`) e toque em **Visitar casa demo**.
 
+### Painel da imobiliária (API)
+
+```bash
+npm run server:dev   # API em http://localhost:3333 (conta demo: demo@vistora360.dev / Demo@2026)
+npm run dev          # front com proxy /api -> API local
+```
+
+Sem `DATABASE_URL`, a API roda em memória (some ao reiniciar). Com `DATABASE_URL` de um PostgreSQL (ex.: Neon), as tabelas são criadas automaticamente. Variáveis em [.env.example](.env.example).
+
 ### Scripts
 
 | Comando | O que faz |
@@ -42,7 +52,9 @@ Abra o endereço que o Vite mostrar (geralmente `http://localhost:5173`) e toque
 | `npm run build` | Typecheck + build de produção em `dist/` |
 | `npm run preview` | Serve o build de produção |
 | `npm test` | Testes unitários (Vitest) |
-| `npm run typecheck` | Só a checagem de tipos |
+| `npm run typecheck` | Só a checagem de tipos (front + API) |
+| `npm run server:dev` | API do painel em modo desenvolvimento |
+| `npm run server:build` + `npm run server:start` | API compilada para produção |
 
 ## Como criar um tour
 
@@ -85,13 +97,14 @@ Decisões técnicas:
 npm test
 ```
 
-17 testes cobrindo a geometria do panorama (projeção, picking, normalização de ângulos) e as operações do tour (remover cômodo limpa hotspots, duplicar remapeia destinos, exportar/importar com validação e descarte de referências quebradas).
+21 testes cobrindo a geometria do panorama (projeção, picking, normalização de ângulos) e as operações do tour (remover cômodo limpa hotspots, duplicar remapeia destinos, exportar/importar com validação e descarte de referências quebradas).
 
 ## Limitações honestas
 
 - Fotos comuns (não 360°) funcionam, mas a navegação fica limitada ao enquadramento da foto.
 - O armazenamento local do navegador tem limite (geralmente 5–10 MB); tours com muitas fotos grandes devem ser exportados.
-- Ainda não há link público compartilhável — o compartilhamento é pelo arquivo exportado.
+- Ainda não há link público compartilhável — é a Fase 2 do [plano](docs/PLANO.md); por enquanto o compartilhamento é pelo arquivo exportado.
+- As fotos do tour viajam dentro do JSON (data URL); mover para storage de objetos também é Fase 2.
 
 ## Roadmap
 

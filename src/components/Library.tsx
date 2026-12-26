@@ -7,6 +7,7 @@ import {
   Play,
   Plus,
   Sparkles,
+  Building2,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -22,6 +23,7 @@ interface Props {
   onExport: (tour: Tour) => void;
   onDuplicate: (tour: Tour) => void;
   onDelete: (tour: Tour) => void;
+  onPanel: () => void;
 }
 
 export default function Library({
@@ -34,6 +36,7 @@ export default function Library({
   onExport,
   onDuplicate,
   onDelete,
+  onPanel,
 }: Props) {
   const importInput = useRef<HTMLInputElement>(null);
 
@@ -55,6 +58,9 @@ export default function Library({
           </button>
           <button className="btn" onClick={onCreate}>
             <Plus size={18} /> Novo imóvel
+          </button>
+          <button className="btn" onClick={onPanel}>
+            <Building2 size={18} /> Painel da imobiliária
           </button>
           <button className="btn ghost" onClick={() => importInput.current?.click()}>
             <Upload size={18} /> Importar tour

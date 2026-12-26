@@ -4,20 +4,28 @@ import { demoTour } from './lib/demo';
 import { createTour, duplicateTour, exportTour, importTour } from './lib/tour';
 import { loadTours, saveTours } from './lib/storage';
 import { downloadTextFile, slugify } from './lib/image';
+import { api, loadSession, saveSession, type ApiProperty, type Session } from './lib/api';
 import Library from './components/Library';
+import Panel from './components/Panel';
 import Viewer from './components/Viewer';
 import Editor from './components/Editor';
 
 type Screen =
   | { kind: 'library' }
-  | { kind: 'viewer'; tourId: string }
-  | { kind: 'editor'; tourId: string };
+  | { kind: 'panel' }
+  | { kind: 'viewer'; tourId: string; source: 'local' | 'panel' }
+  | { kind: 'editor'; tourId: string; source: 'local' | 'panel' };
 
 export default function App() {
   const [tours, setTours] = useState<Tour[]>(() => loadTours());
   const [screen, setScreen] = useState<Screen>({ kind: 'library' });
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<number | undefined>(undefined);
+  const [session, setSession] = useState<Session | null>(() => loadSession());
+  const [properties, setProperties] = useState<ApiProperty[]>([]);
+  const [panelLoading, setPanelLoading] = useState(false);
+  const [panelTour, setPanelTour] = useState<Tour | null>(null);
+  const syncTimer = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     if (!saveTours(tours)) {
@@ -26,13 +34,37 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tours]);
 
+  useEffect(() => {
+    if (!session) {
+      setProperties([]);
+      return;
+    }
+    let cancelled = false;
+    setPanelLoading(true);
+    api
+      .listProperties(session.token)
+      .then((list) => {
+        if (!cancelled) setProperties(list);
+      })
+      .catch((e: unknown) => {
+        if (!cancelled) notify(e instanceof Error ? e.message : 'Erro ao carregar imóveis.');
+      })
+      .finally(() => {
+        if (!cancelled) setPanelLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session]);
+
   function notify(msg: string) {
     setToast(msg);
     window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(null), 3600);
   }
 
-  function upsert(tour: Tour) {
+  function upsertLocal(tour: Tour) {
     setTours((prev) =>
       prev.some((t) => t.id === tour.id)
         ? prev.map((t) => (t.id === tour.id ? tour : t))
@@ -40,40 +72,155 @@ export default function App() {
     );
   }
 
+  function upsert(tour: Tour) {
+    if (panelTour && tour.id === panelTour.id && session) {
+      setPanelTour(tour);
+      setProperties((prev) =>
+        prev.map((p) =>
+          p.id === tour.id
+            ? { ...p, name: tour.name, description: tour.description ?? null, tour }
+            : p,
+        ),
+      );
+      window.clearTimeout(syncTimer.current);
+      const token = session.token;
+      syncTimer.current = window.setTimeout(() => {
+        api.updateProperty(token, tour.id, tour).catch((e: unknown) => {
+          notify(e instanceof Error ? e.message : 'Não foi possível salvar na conta.');
+        });
+      }, 900);
+      return;
+    }
+    upsertLocal(tour);
+  }
+
   function openDemo() {
     const demo = demoTour();
-    upsert(demo);
-    setScreen({ kind: 'viewer', tourId: demo.id });
+    setPanelTour(null);
+    upsertLocal(demo);
+    setScreen({ kind: 'viewer', tourId: demo.id, source: 'local' });
   }
 
   function createNew() {
     const tour = createTour({ name: 'Novo imóvel' });
-    upsert(tour);
-    setScreen({ kind: 'editor', tourId: tour.id });
+    setPanelTour(null);
+    upsertLocal(tour);
+    setScreen({ kind: 'editor', tourId: tour.id, source: 'local' });
     notify('Envie a planta e a foto 360° do primeiro cômodo.');
   }
 
   async function handleImport(file: File) {
     try {
       const tour = importTour(await file.text());
-      upsert(tour);
+      setPanelTour(null);
+      upsertLocal(tour);
       notify(`Tour "${tour.name}" importado.`);
-      setScreen({ kind: 'viewer', tourId: tour.id });
+      setScreen({ kind: 'viewer', tourId: tour.id, source: 'local' });
     } catch (e) {
       notify(e instanceof Error ? e.message : 'Não foi possível importar o tour.');
     }
   }
 
+  async function handleLogin(email: string, password: string) {
+    const next = await api.login({ email, password });
+    saveSession(next);
+    setSession(next);
+    notify(`Bem-vindo ao painel${next.agency ? ` da ${next.agency.name}` : ''}.`);
+  }
+
+  async function handleRegister(input: {
+    agencyName: string;
+    name: string;
+    email: string;
+    password: string;
+  }) {
+    const next = await api.register(input);
+    saveSession(next);
+    setSession(next);
+    notify(`Conta criada para a ${input.agencyName}. Cadastre o primeiro imóvel.`);
+  }
+
+  function handleLogout() {
+    saveSession(null);
+    setSession(null);
+    setPanelTour(null);
+    setScreen({ kind: 'library' });
+  }
+
+  async function createProperty() {
+    if (!session) return;
+    try {
+      const tour = createTour({ name: 'Novo imóvel' });
+      const property = await api.createProperty(session.token, tour);
+      const saved: Tour = { ...tour, id: property.id };
+      setProperties((prev) => [{ ...property, tour: saved }, ...prev]);
+      setPanelTour(saved);
+      setScreen({ kind: 'editor', tourId: saved.id, source: 'panel' });
+      notify('Imóvel cadastrado. Envie a planta e a foto 360° do primeiro cômodo.');
+    } catch (e) {
+      notify(e instanceof Error ? e.message : 'Não foi possível cadastrar o imóvel.');
+    }
+  }
+
+  function openProperty(tour: Tour, kind: 'viewer' | 'editor') {
+    const property = properties.find((p) => p.tour === tour || p.id === tour.id);
+    const normalized: Tour = property ? { ...tour, id: property.id } : tour;
+    setPanelTour(normalized);
+    setScreen({ kind, tourId: normalized.id, source: 'panel' });
+  }
+
+  async function deleteProperty(property: ApiProperty) {
+    if (!session) return;
+    try {
+      await api.deleteProperty(session.token, property.id);
+      setProperties((prev) => prev.filter((p) => p.id !== property.id));
+      notify(`"${property.name}" excluído da conta.`);
+    } catch (e) {
+      notify(e instanceof Error ? e.message : 'Não foi possível excluir o imóvel.');
+    }
+  }
+
   const current =
-    screen.kind !== 'library' ? tours.find((t) => t.id === screen.tourId) : undefined;
+    screen.kind === 'viewer' || screen.kind === 'editor'
+      ? screen.source === 'panel'
+        ? (panelTour ?? undefined)
+        : tours.find((t) => t.id === screen.tourId)
+      : undefined;
+
+  const backTarget: Screen =
+    screen.kind === 'viewer' || screen.kind === 'editor'
+      ? screen.source === 'panel'
+        ? { kind: 'panel' }
+        : { kind: 'library' }
+      : { kind: 'library' };
 
   return (
     <>
-      {screen.kind === 'library' || !current ? (
+      {screen.kind === 'panel' ? (
+        <Panel
+          session={session}
+          properties={properties}
+          loading={panelLoading}
+          onLogin={handleLogin}
+          onRegister={handleRegister}
+          onLogout={handleLogout}
+          onCreate={() => void createProperty()}
+          onOpen={(t) => openProperty(t, 'viewer')}
+          onEdit={(t) => openProperty(t, 'editor')}
+          onDelete={(p) => void deleteProperty(p)}
+          onBackToLocal={() => setScreen({ kind: 'library' })}
+        />
+      ) : screen.kind === 'library' || !current ? (
         <Library
           tours={tours}
-          onOpen={(t) => setScreen({ kind: 'viewer', tourId: t.id })}
-          onEdit={(t) => setScreen({ kind: 'editor', tourId: t.id })}
+          onOpen={(t) => {
+            setPanelTour(null);
+            setScreen({ kind: 'viewer', tourId: t.id, source: 'local' });
+          }}
+          onEdit={(t) => {
+            setPanelTour(null);
+            setScreen({ kind: 'editor', tourId: t.id, source: 'local' });
+          }}
           onCreate={createNew}
           onDemo={openDemo}
           onImport={handleImport}
@@ -82,26 +229,29 @@ export default function App() {
             notify('Tour exportado. Envie o arquivo para quem quiser visitar.');
           }}
           onDuplicate={(t) => {
-            upsert(duplicateTour(t));
+            upsertLocal(duplicateTour(t));
             notify('Tour duplicado.');
           }}
           onDelete={(t) => {
             setTours((prev) => prev.filter((x) => x.id !== t.id));
             notify(`"${t.name}" excluído.`);
           }}
+          onPanel={() => setScreen({ kind: 'panel' })}
         />
       ) : screen.kind === 'viewer' ? (
         <Viewer
           tour={current}
-          onBack={() => setScreen({ kind: 'library' })}
-          onEdit={() => setScreen({ kind: 'editor', tourId: current.id })}
+          onBack={() => setScreen(backTarget)}
+          onEdit={() => setScreen({ kind: 'editor', tourId: current.id, source: screen.source })}
         />
       ) : (
         <Editor
           tour={current}
           onChange={upsert}
-          onBack={() => setScreen({ kind: 'library' })}
-          onPreview={() => setScreen({ kind: 'viewer', tourId: current.id })}
+          onBack={() => setScreen(backTarget)}
+          onPreview={() =>
+            setScreen({ kind: 'viewer', tourId: current.id, source: screen.source })
+          }
           notify={notify}
         />
       )}

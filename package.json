@@ -1,1 +1,45 @@
-{"dependencies":{"lucide-react":"^0.469.0","react":"^19.0.0","react-dom":"^19.0.0"},"description":"Vistora360 — visitas virtuais 360° a partir da planta baixa: navegue pelos cômodos, edite hotspots e compartilhe o tour.","devDependencies":{"@types/react":"^19.0.0","@types/react-dom":"^19.0.0","@vitejs/plugin-react":"^4.3.4","typescript":"^5.7.2","vite":"^6.0.5","vitest":"^3.2.7"},"engines":{"node":">=20"},"name":"vistora360","private":true,"scripts":{"build":"tsc -b && vite build","dev":"vite","preview":"vite preview","test":"vitest run","test:watch":"vitest","typecheck":"tsc -b --noEmit"},"type":"module","version":"0.1.0"}
+{
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "cors": "^2.8.6",
+    "express": "^5.3.0",
+    "jsonwebtoken": "^9.0.3",
+    "lucide-react": "^0.469.0",
+    "pg": "^8.23.1",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "zod": "^4.6.7"
+  },
+  "description": "Vistora360 — visitas virtuais 360° a partir da planta baixa: navegue pelos cômodos, edite hotspots e compartilhe o tour.",
+  "devDependencies": {
+    "@types/cors": "^2.8.19",
+    "@types/express": "^5.0.6",
+    "@types/jsonwebtoken": "^9.0.10",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "tsx": "^4.23.16",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.5",
+    "vitest": "^3.2.7"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "name": "vistora360",
+  "private": true,
+  "scripts": {
+    "build": "tsc -b && vite build",
+    "dev": "vite",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc -b --noEmit && tsc -p tsconfig.server.json --noEmit",
+    "server:dev": "tsx watch server/index.ts",
+    "server:build": "tsc -p tsconfig.server.json",
+    "server:start": "node dist-server/index.js"
+  },
+  "type": "module",
+  "version": "0.2.0"
+}

@@ -3,7 +3,8 @@ import cors from 'cors';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
-import type { Agency, PropertyRecord, Store } from './store.js';
+import type { Agency, Lead, PropertyRecord, Store } from './store.js';
+import { summarizeMetrics } from './metrics.js';
 import { PLANS, planById, subscriptionAllowsPublishing, type PlanId } from './plans.js';
 import { DemoBillingProvider, type BillingProvider } from './billing.js';
 
@@ -101,6 +102,72 @@ function publicAgency(a: Agency) {
 const checkoutSchema = z.object({
   planId: z.enum(['essencial', 'profissional', 'imobiliaria']),
 });
+
+// Fase 4: eventos de visita e leads do tour público.
+const visitEventSchema = z.object({
+  type: z.enum(['view', 'room', 'whatsapp_click', 'duration']),
+  sessionId: z.string().min(8).max(80),
+  roomId: z.string().min(1).max(80).nullable().optional(),
+  source: z.string().max(80).optional(),
+  durationSeconds: z.number().int().min(0).max(3600).nullable().optional(),
+});
+
+const leadSchema = z.object({
+  name: z.string().trim().min(2).max(80),
+  phone: z.string().trim().min(8).max(32),
+  email: z.string().trim().email().max(160).nullable().optional(),
+  message: z.string().trim().max(500).nullable().optional(),
+  source: z.string().max(80).optional(),
+  sessionId: z.string().min(8).max(80).optional(),
+  consent: z.literal(true),
+  // Campo isca anti-spam: pessoa não vê nem preenche.
+  website: z.string().max(200).optional(),
+});
+
+const leadStatusSchema = z.object({
+  status: z.enum(['new', 'contacted', 'archived']),
+});
+
+/** Origem limpa para métrica: só letras/números/ponto/hífen, curta. */
+export function cleanSource(raw: string | undefined | null): string {
+  const cleaned = (raw ?? '')
+    .toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .split('/')[0]
+    .replace(/[^a-z0-9._-]/g, '')
+    .slice(0, 60);
+  return cleaned || 'direto';
+}
+
+/** Telefone brasileiro válido: 10–11 dígitos (com DDD) ou 12–13 com DDI 55. */
+export function validPhone(raw: string): boolean {
+  const digits = raw.replace(/\D/g, '');
+  // Com DDI explícito, só aceito o Brasil (+55).
+  if (raw.trim().startsWith('+') && !digits.startsWith('55')) return false;
+  const national = digits.length > 11 && digits.startsWith('55') ? digits.slice(2) : digits;
+  if (national.length !== 10 && national.length !== 11) return false;
+  if (national[0] === '0') return false; // DDD não começa com zero
+  // Celular (11 dígitos) tem o nono dígito 9 depois do DDD.
+  if (national.length === 11 && national[2] !== '9') return false;
+  return true;
+}
+
+function publicLead(lead: Lead, property?: PropertyRecord) {
+  return {
+    id: lead.id,
+    propertyId: lead.propertyId,
+    propertyName: property?.name ?? null,
+    propertySlug: property?.slug ?? null,
+    name: lead.name,
+    phone: lead.phone,
+    email: lead.email,
+    message: lead.message,
+    source: lead.source,
+    status: lead.status,
+    createdAt: lead.createdAt,
+    updatedAt: lead.updatedAt,
+  };
+}
 
 /** Problemas que impedem publicar; lista vazia = pode publicar. */
 export function publishProblems(tour: unknown): string[] {
@@ -477,6 +544,149 @@ export function createApp(store: Store, jwtSecret: string, options: AppOptions =
         ? { name: agency.name, contactEmail: agency.contactEmail, contactPhone: agency.contactPhone }
         : null,
     });
+  });
+
+  // ---- Fase 4: métricas e leads ----
+
+  // Registra visita/clique no tour público. Sem login e sem dado pessoal:
+  // só sessão anônima, cômodo, origem e tempo de permanência.
+  app.post('/api/v1/public/tours/:slug/events', async (req, res) => {
+    const property = await store.getPublishedBySlug(String(req.params.slug));
+    if (!property) {
+      return res.status(404).json({ error: 'Tour não encontrado ou não publicado.' });
+    }
+    const parsed = visitEventSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: 'Evento inválido.' });
+    const { type, sessionId } = parsed.data;
+
+    let roomId: string | null = null;
+    let roomName: string | null = null;
+    if (type === 'room') {
+      const rooms = (property.tour as { rooms?: { id: string; name: string }[] }).rooms ?? [];
+      const room = rooms.find((r) => r.id === parsed.data.roomId);
+      if (!room) return res.status(400).json({ error: 'Cômodo não encontrado neste tour.' });
+      roomId = room.id;
+      roomName = room.name;
+    }
+
+    // Recarregar a página não infla a métrica: mesma sessão, mesmo imóvel,
+    // uma visita a cada 30 minutos.
+    if (type === 'view') {
+      const since = Date.now() - 30 * 60 * 1000;
+      const recent = (await store.listVisitEvents(property.agencyId)).some(
+        (e) =>
+          e.propertyId === property.id &&
+          e.type === 'view' &&
+          e.sessionId === sessionId &&
+          new Date(e.createdAt).getTime() >= since,
+      );
+      if (recent) return res.json({ recorded: false, deduplicated: true });
+    }
+
+    await store.createVisitEvent({
+      agencyId: property.agencyId,
+      propertyId: property.id,
+      type,
+      sessionId,
+      roomId,
+      roomName,
+      source: cleanSource(parsed.data.source),
+      durationSeconds: type === 'duration' ? (parsed.data.durationSeconds ?? null) : null,
+    });
+    return res.status(201).json({ recorded: true });
+  });
+
+  // Formulário de interesse do tour público: cai na caixa de leads do painel.
+  app.post('/api/v1/public/tours/:slug/leads', async (req, res) => {
+    const property = await store.getPublishedBySlug(String(req.params.slug));
+    if (!property) {
+      return res.status(404).json({ error: 'Tour não encontrado ou não publicado.' });
+    }
+    const parsed = leadSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: 'Confira nome, telefone (com DDD) e a autorização de contato.',
+      });
+    }
+    // Isca anti-spam preenchida: responde como se tivesse dado certo,
+    // mas não guarda nada.
+    if (parsed.data.website?.trim()) {
+      return res.status(201).json({ received: true });
+    }
+    if (!validPhone(parsed.data.phone)) {
+      return res.status(400).json({ error: 'Telefone inválido. Informe o número com DDD.' });
+    }
+    // Mesmo telefone no mesmo imóvel em 24h não duplica o lead.
+    const digits = parsed.data.phone.replace(/\D/g, '');
+    const since = Date.now() - 24 * 60 * 60 * 1000;
+    const duplicate = (await store.listLeads(property.agencyId)).some(
+      (l) =>
+        l.propertyId === property.id &&
+        l.phone.replace(/\D/g, '') === digits &&
+        new Date(l.createdAt).getTime() >= since,
+    );
+    if (duplicate) return res.json({ received: true, deduplicated: true });
+
+    const lead = await store.createLead({
+      agencyId: property.agencyId,
+      propertyId: property.id,
+      name: parsed.data.name,
+      phone: parsed.data.phone,
+      email: parsed.data.email?.toLowerCase() || null,
+      message: parsed.data.message?.trim() || null,
+      source: cleanSource(parsed.data.source),
+    });
+    return res.status(201).json({
+      received: true,
+      message: 'Interesse registrado. A imobiliária entra em contato em breve.',
+      leadId: lead.id,
+    });
+  });
+
+  app.get('/api/v1/metrics', requireAuth, async (req: AuthedRequest, res) => {
+    const agencyId = req.auth!.agencyId;
+    const [properties, events, leads] = await Promise.all([
+      store.listProperties(agencyId),
+      store.listVisitEvents(agencyId),
+      store.listLeads(agencyId),
+    ]);
+    return res.json(summarizeMetrics(properties, events, leads));
+  });
+
+  app.get('/api/v1/properties/:id/metrics', requireAuth, async (req: AuthedRequest, res) => {
+    const agencyId = req.auth!.agencyId;
+    const property = await store.getProperty(agencyId, String(req.params.id));
+    if (!property) return res.status(404).json({ error: 'Imóvel não encontrado.' });
+    const [events, leads] = await Promise.all([
+      store.listVisitEvents(agencyId),
+      store.listLeads(agencyId),
+    ]);
+    const summary = summarizeMetrics([property], events, leads);
+    return res.json({ metrics: summary.properties[0] });
+  });
+
+  app.get('/api/v1/leads', requireAuth, async (req: AuthedRequest, res) => {
+    const agencyId = req.auth!.agencyId;
+    const [leads, properties] = await Promise.all([
+      store.listLeads(agencyId),
+      store.listProperties(agencyId),
+    ]);
+    const byId = new Map(properties.map((p) => [p.id, p]));
+    return res.json({ leads: leads.map((l) => publicLead(l, byId.get(l.propertyId))) });
+  });
+
+  app.patch('/api/v1/leads/:id', requireAuth, async (req: AuthedRequest, res) => {
+    const parsed = leadStatusSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: 'Status inválido.' });
+    const agencyId = req.auth!.agencyId;
+    const updated = await store.updateLeadStatus(
+      agencyId,
+      String(req.params.id),
+      parsed.data.status,
+    );
+    if (!updated) return res.status(404).json({ error: 'Lead não encontrado.' });
+    const property = await store.getProperty(agencyId, updated.propertyId);
+    return res.json({ lead: publicLead(updated, property ?? undefined) });
   });
 
   // Link de compartilhamento com metadados sociais (Open Graph) para

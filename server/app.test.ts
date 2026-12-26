@@ -51,7 +51,7 @@ async function register(email: string) {
   return body.token as string;
 }
 
-describe('API Vistora360 — Fases 1 e 2', () => {
+describe('API Vistora360 — Fases 1, 2 e 3', () => {
   it('health responde ok', async () => {
     const { status, body } = await call('/health');
     expect(status).toBe(200);
@@ -246,5 +246,146 @@ describe('API Vistora360 — Fases 1 e 2', () => {
     expect(html).toContain(`/tour/${slug}`);
     const missing = await fetch(`${base.replace('/api/v1', '')}/share/nao-existe`);
     expect(missing.status).toBe(404);
+  });
+
+  it('conta nova entra no Essencial em trial e vê planos/uso', async () => {
+    const token = await register('plano@imobiliaria.dev');
+    const plans = await call('/plans');
+    expect(plans.status).toBe(200);
+    expect(plans.body.plans).toHaveLength(3);
+
+    const billing = await call('/billing', {}, token);
+    expect(billing.status).toBe(200);
+    expect(billing.body.plan.id).toBe('essencial');
+    expect(billing.body.subscription.status).toBe('trial');
+    expect(billing.body.usage).toEqual({ published: 0, limit: 5 });
+    expect(billing.body.checkout).toEqual({
+      provider: 'demo',
+      configured: false,
+      mode: 'demo',
+    });
+    expect((await call('/billing')).status).toBe(401);
+  });
+
+  it('limite do plano bloqueia publicar além do teto, com mensagem clara', async () => {
+    const token = await register('limite@imobiliaria.dev');
+    const ids: string[] = [];
+    for (let i = 1; i <= 6; i++) {
+      const created = await call(
+        '/properties',
+        { method: 'POST', body: JSON.stringify({ tour: { ...tour, name: `Casa ${i}` } }) },
+        token,
+      );
+      ids.push(created.body.property.id);
+    }
+    for (const id of ids.slice(0, 5)) {
+      expect((await call(`/properties/${id}/publish`, { method: 'POST' }, token)).status).toBe(200);
+    }
+    const blocked = await call(`/properties/${ids[5]}/publish`, { method: 'POST' }, token);
+    expect(blocked.status).toBe(403);
+    expect(blocked.body.code).toBe('PLAN_LIMIT_REACHED');
+    expect(blocked.body.error).toContain('Limite do plano Essencial atingido: 5 imóveis publicados');
+    expect(blocked.body.usage).toEqual({ published: 5, limit: 5 });
+
+    // Republicar quem já está no ar não consome vaga nova.
+    expect((await call(`/properties/${ids[0]}/publish`, { method: 'POST' }, token)).status).toBe(200);
+    // Despublicar libera vaga.
+    await call(`/properties/${ids[0]}/unpublish`, { method: 'POST' }, token);
+    expect((await call(`/properties/${ids[5]}/publish`, { method: 'POST' }, token)).status).toBe(200);
+
+    const billing = await call('/billing', {}, token);
+    expect(billing.body.usage.published).toBe(5);
+  });
+
+  it('checkout em modo demonstração não muda o plano nem cobra', async () => {
+    const token = await register('checkout@imobiliaria.dev');
+    const checkout = await call(
+      '/billing/checkout',
+      { method: 'POST', body: JSON.stringify({ planId: 'profissional' }) },
+      token,
+    );
+    expect(checkout.status).toBe(200);
+    expect(checkout.body.mode).toBe('demo');
+    expect(checkout.body.checkoutUrl).toBeNull();
+    expect(checkout.body.message).toContain('nenhuma cobrança foi feita');
+
+    const billing = await call('/billing', {}, token);
+    expect(billing.body.plan.id).toBe('essencial');
+    expect(
+      (await call('/billing/checkout', { method: 'POST', body: JSON.stringify({ planId: 'x' }) }, token)).status,
+    ).toBe(400);
+  });
+
+  it('cancelar agenda o fim da renovação sem derrubar o plano na hora', async () => {
+    const token = await register('cancelar@imobiliaria.dev');
+    const canceled = await call('/billing/cancel', { method: 'POST' }, token);
+    expect(canceled.status).toBe(200);
+    expect(canceled.body.subscription.cancelAtPeriodEnd).toBe(true);
+    expect(canceled.body.message).toContain('não renova');
+  });
+
+  it('webhook sem provedor configurado não ativa plano nenhum', async () => {
+    const token = await register('webhook@imobiliaria.dev');
+    const res = await call('/billing/webhook/mercado-pago', {
+      method: 'POST',
+      body: JSON.stringify({ type: 'preapproval', data: { id: 'pre-fake' } }),
+    });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ received: true, applied: false, mode: 'demo' });
+    const billing = await call('/billing', {}, token);
+    expect(billing.body.plan.id).toBe('essencial');
+  });
+});
+
+describe('webhook confirmado no provedor ativa o plano', () => {
+  it('preapproval autorizado no Mercado Pago vira assinatura ativa', async () => {
+    const store = new MemoryStore();
+    let agencyId = '';
+    const fakeProvider = {
+      name: 'mercado_pago',
+      configured: true,
+      async createCheckout() {
+        return {
+          mode: 'mercado_pago' as const,
+          checkoutUrl: 'https://www.mercadopago.com.br/checkout/x',
+          planId: 'profissional',
+          message: 'ok',
+        };
+      },
+      async fetchSubscription() {
+        return { status: 'authorized', externalReference: `${agencyId}:profissional` };
+      },
+    };
+    const srv = createApp(store, 'test-secret', { billing: fakeProvider }).listen(0);
+    const { port } = srv.address() as AddressInfo;
+    const localBase = `http://127.0.0.1:${port}/api/v1`;
+    try {
+      const reg = await fetch(`${localBase}/auth/register`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          agencyName: 'Imobiliária Webhook',
+          name: 'Ana',
+          email: 'wh@imobiliaria.dev',
+          password: 'senha-forte-1',
+        }),
+      }).then((r) => r.json()) as any;
+      agencyId = reg.agency.id;
+      const hook = await fetch(`${localBase}/billing/webhook/mercado-pago`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ type: 'preapproval', data: { id: 'pre-123' } }),
+      }).then((r) => r.json()) as any;
+      expect(hook).toMatchObject({ received: true, applied: true });
+      const billing = await fetch(`${localBase}/billing`, {
+        headers: { authorization: `Bearer ${reg.token}` },
+      }).then((r) => r.json()) as any;
+      expect(billing.plan.id).toBe('profissional');
+      expect(billing.subscription.status).toBe('active');
+      expect(billing.subscription.provider).toBe('mercado_pago');
+      expect(billing.usage.limit).toBe(20);
+    } finally {
+      srv.close();
+    }
   });
 });

@@ -4,6 +4,8 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import type { Agency, PropertyRecord, Store } from './store.js';
+import { PLANS, planById, subscriptionAllowsPublishing, type PlanId } from './plans.js';
+import { DemoBillingProvider, type BillingProvider } from './billing.js';
 
 const tourSchema = z
   .object({
@@ -92,8 +94,13 @@ function publicAgency(a: Agency) {
     name: a.name,
     contactEmail: a.contactEmail,
     contactPhone: a.contactPhone,
+    subscription: a.subscription,
   };
 }
+
+const checkoutSchema = z.object({
+  planId: z.enum(['essencial', 'profissional', 'imobiliaria']),
+});
 
 /** Problemas que impedem publicar; lista vazia = pode publicar. */
 export function publishProblems(tour: unknown): string[] {
@@ -120,9 +127,12 @@ function escapeHtml(text: string): string {
 export interface AppOptions {
   /** Origem do front (ex.: https://vistora360.vercel.app) para links públicos. */
   publicWebUrl?: string;
+  /** Provedor de pagamento; sem chave real, modo demonstração honesto. */
+  billing?: BillingProvider;
 }
 
 export function createApp(store: Store, jwtSecret: string, options: AppOptions = {}) {
+  const billing = options.billing ?? new DemoBillingProvider();
   const app = express();
   app.use(cors());
   app.use(express.json({ limit: '25mb' }));
@@ -141,6 +151,43 @@ export function createApp(store: Store, jwtSecret: string, options: AppOptions =
     } catch {
       res.status(401).json({ error: 'Sessão expirada. Entre novamente.' });
     }
+  }
+
+  /** Limite do plano ao publicar; null = pode publicar. */
+  async function publishLimitProblem(agencyId: string, exceptPropertyId?: string) {
+    const agency = await store.findAgencyById(agencyId);
+    if (!agency) return { status: 404, body: { error: 'Imobiliária não encontrada.' } };
+    const plan = planById(agency.subscription.planId);
+    if (!subscriptionAllowsPublishing(agency.subscription)) {
+      return {
+        status: 403,
+        body: {
+          error:
+            agency.subscription.status === 'trial'
+              ? 'Seu período de teste terminou. Escolha um plano para voltar a publicar tours.'
+              : 'Sua assinatura não está ativa. Regularize o plano para voltar a publicar tours.',
+          code: 'SUBSCRIPTION_INACTIVE',
+          planId: plan.id,
+        },
+      };
+    }
+    if (plan.publishedLimit !== null) {
+      const published = (await store.listProperties(agencyId)).filter(
+        (p) => p.status === 'published' && p.id !== exceptPropertyId,
+      ).length;
+      if (published >= plan.publishedLimit) {
+        return {
+          status: 403,
+          body: {
+            error: `Limite do plano ${plan.name} atingido: ${plan.publishedLimit} imóveis publicados. Despublique um imóvel ou faça upgrade de plano para publicar outro.`,
+            code: 'PLAN_LIMIT_REACHED',
+            planId: plan.id,
+            usage: { published, limit: plan.publishedLimit },
+          },
+        };
+      }
+    }
+    return null;
   }
 
   app.get('/api/v1/health', (_req, res) => {
@@ -212,6 +259,8 @@ export function createApp(store: Store, jwtSecret: string, options: AppOptions =
     if (parsed.data.status === 'published') {
       const problems = publishProblems(tour);
       if (problems.length) return res.status(422).json({ error: problems[0] });
+      const limit = await publishLimitProblem(req.auth!.agencyId);
+      if (limit) return res.status(limit.status).json(limit.body);
     }
     const property = await store.createProperty({
       agencyId: req.auth!.agencyId,
@@ -242,6 +291,10 @@ export function createApp(store: Store, jwtSecret: string, options: AppOptions =
     if (nextStatus === 'published') {
       const problems = publishProblems(tour);
       if (problems.length) return res.status(422).json({ error: problems[0] });
+      if (current.status !== 'published') {
+        const limit = await publishLimitProblem(req.auth!.agencyId, current.id);
+        if (limit) return res.status(limit.status).json(limit.body);
+      }
     }
     const updated = await store.updateProperty(req.auth!.agencyId, String(req.params.id), {
       name: tour.name,
@@ -288,6 +341,10 @@ export function createApp(store: Store, jwtSecret: string, options: AppOptions =
     if (publish) {
       const problems = publishProblems(current.tour);
       if (problems.length) return res.status(422).json({ error: problems[0] });
+      if (current.status !== 'published') {
+        const limit = await publishLimitProblem(req.auth!.agencyId, current.id);
+        if (limit) return res.status(limit.status).json(limit.body);
+      }
     }
     const updated = await store.updateProperty(req.auth!.agencyId, current.id, {
       status: publish ? 'published' : 'draft',
@@ -302,6 +359,108 @@ export function createApp(store: Store, jwtSecret: string, options: AppOptions =
   app.post('/api/v1/properties/:id/unpublish', requireAuth, (req: AuthedRequest, res) =>
     setPublished(req, res, false),
   );
+
+  // ---- Fase 3: planos e assinatura ----
+  app.get('/api/v1/plans', (_req, res) => {
+    res.json({ plans: PLANS });
+  });
+
+  app.get('/api/v1/billing', requireAuth, async (req: AuthedRequest, res) => {
+    const agency = await store.findAgencyById(req.auth!.agencyId);
+    if (!agency) return res.status(404).json({ error: 'Imobiliária não encontrada.' });
+    const plan = planById(agency.subscription.planId);
+    const published = (await store.listProperties(agency.id)).filter(
+      (p) => p.status === 'published',
+    ).length;
+    return res.json({
+      plans: PLANS,
+      plan,
+      subscription: agency.subscription,
+      usage: { published, limit: plan.publishedLimit },
+      checkout: {
+        provider: billing.name,
+        configured: billing.configured,
+        mode: billing.configured ? 'real' : 'demo',
+      },
+    });
+  });
+
+  app.post('/api/v1/billing/checkout', requireAuth, async (req: AuthedRequest, res) => {
+    const parsed = checkoutSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: 'Plano inválido.' });
+    const agency = await store.findAgencyById(req.auth!.agencyId);
+    const user = await store.findUserById(req.auth!.sub);
+    if (!agency || !user) return res.status(404).json({ error: 'Conta não encontrada.' });
+    const plan = planById(parsed.data.planId as PlanId);
+    try {
+      const result = await billing.createCheckout({
+        agencyId: agency.id,
+        agencyName: agency.name,
+        payerEmail: user.email,
+        plan,
+        backUrl: `${(options.publicWebUrl ?? '').replace(/\/$/, '')}/?assinatura=retorno`,
+      });
+      // Modo demonstração não muda o plano: nada de cobrança ou upgrade fake.
+      return res.json(result);
+    } catch (e) {
+      return res
+        .status(502)
+        .json({ error: e instanceof Error ? e.message : 'Não foi possível abrir o checkout.' });
+    }
+  });
+
+  app.post('/api/v1/billing/cancel', requireAuth, async (req: AuthedRequest, res) => {
+    const agency = await store.findAgencyById(req.auth!.agencyId);
+    if (!agency) return res.status(404).json({ error: 'Imobiliária não encontrada.' });
+    const updated = await store.updateSubscription(agency.id, {
+      ...agency.subscription,
+      cancelAtPeriodEnd: true,
+    });
+    return res.json({
+      subscription: updated!.subscription,
+      message: agency.subscription.currentPeriodEnd
+        ? 'Cancelamento agendado: o plano vale até o fim do período atual e não renova.'
+        : 'Cancelamento agendado: o plano não será renovado.',
+    });
+  });
+
+  // Webhook do Mercado Pago: confirma a assinatura direto no provedor
+  // antes de ativar qualquer plano (o corpo do webhook não é confiável).
+  app.post('/api/v1/billing/webhook/mercado-pago', async (req, res) => {
+    const id = String(req.body?.data?.id ?? req.body?.id ?? '');
+    if (!billing.configured || !id) {
+      return res.json({ received: true, applied: false, mode: billing.configured ? 'real' : 'demo' });
+    }
+    const remote = await billing.fetchSubscription(id).catch(() => null);
+    const [agencyId, planId] = (remote?.externalReference ?? '').split(':');
+    if (!remote || !agencyId || !PLANS.some((p) => p.id === planId)) {
+      return res.json({ received: true, applied: false });
+    }
+    const agency = await store.findAgencyById(agencyId);
+    if (!agency) return res.json({ received: true, applied: false });
+    const periodEnd = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+    if (remote.status === 'authorized') {
+      await store.updateSubscription(agencyId, {
+        planId: planId as PlanId,
+        status: 'active',
+        currentPeriodEnd: periodEnd,
+        cancelAtPeriodEnd: false,
+        provider: 'mercado_pago',
+        providerSubscriptionId: id,
+      });
+      return res.json({ received: true, applied: true });
+    }
+    if (remote.status === 'cancelled' || remote.status === 'paused') {
+      await store.updateSubscription(agencyId, {
+        ...agency.subscription,
+        status: remote.status === 'paused' ? 'past_due' : 'canceled',
+        provider: 'mercado_pago',
+        providerSubscriptionId: id,
+      });
+      return res.json({ received: true, applied: true });
+    }
+    return res.json({ received: true, applied: false });
+  });
 
   // Página pública do tour: sem login, só imóvel publicado.
   // Rascunho responde 404 igual a slug inexistente (não vaza existência).

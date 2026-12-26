@@ -7,7 +7,7 @@ Carregue a planta, adicione a foto 360° de cada cômodo, ligue as portas — e 
 ![React](https://img.shields.io/badge/React-19-61dafb?logo=react&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5-3178c6?logo=typescript&logoColor=white)
 ![Vite](https://img.shields.io/badge/Vite-6-646cff?logo=vite&logoColor=white)
-![Testes](https://img.shields.io/badge/testes-29%20passando-brightgreen)
+![Testes](https://img.shields.io/badge/testes-40%20passando-brightgreen)
 ![Licença](https://img.shields.io/badge/licen%C3%A7a-MIT-blue)
 
 ## O que ele faz
@@ -21,6 +21,7 @@ Carregue a planta, adicione a foto 360° de cada cômodo, ligue as portas — e 
 - **Exportar / importar** — o tour inteiro vira um arquivo `.vistora360.json` que pode ser enviado e aberto em outro aparelho.
 - **Painel da imobiliária (Fase 1)** — cadastro da empresa, login e CRUD de imóveis na API (Node + Express + PostgreSQL), com o editor 360° sincronizando na conta. Plano completo em [docs/PLANO.md](docs/PLANO.md).
 - **Tour público por link (Fase 2)** — publicar/despublicar o imóvel no painel e colar o link `/tour/:slug` no anúncio: página pública sem login, bonita no celular, com dados do imóvel, cômodos e contato da imobiliária (WhatsApp/e-mail). Botões de copiar link e compartilhar no WhatsApp, metadados Open Graph/Twitter e endpoint `/share/:slug` na API para a prévia do link em redes sociais.
+- **Planos e assinatura (Fase 3)** — Essencial (5 imóveis publicados), Profissional (20) e Imobiliária (sem limite), com teste de 14 dias, limite aplicado ao publicar, página de planos no painel e checkout preparado para o Mercado Pago. Sem a chave real do provedor, o checkout roda em modo demonstração honesto: nenhuma cobrança e o plano não muda.
 - **Mobile-first** — pensado para o celular: gestos de toque, barra de cômodos, planta em folha deslizante.
 
 ## Como rodar
@@ -98,7 +99,7 @@ Decisões técnicas:
 npm test
 ```
 
-29 testes cobrindo a geometria do panorama (projeção, picking, normalização de ângulos) e as operações do tour (remover cômodo limpa hotspots, duplicar remapeia destinos, exportar/importar com validação e descarte de referências quebradas).
+40 testes cobrindo a geometria do panorama (projeção, picking, normalização de ângulos) e as operações do tour (remover cômodo limpa hotspots, duplicar remapeia destinos, exportar/importar com validação e descarte de referências quebradas).
 
 ## Limitações honestas
 
@@ -110,6 +111,7 @@ npm test
 ## Roadmap
 
 - [x] Link compartilhável do tour (`/tour/:slug` público)
+- [x] Planos com limite de imóveis publicados e checkout preparado (Mercado Pago)
 - [ ] Deploy do piloto (Vercel + Render + Neon) e fotos em storage de objetos
 - [ ] Modo de apresentação automática (tour guiado)
 - [ ] Medidas e área por cômodo na planta

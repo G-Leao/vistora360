@@ -6,11 +6,48 @@ export const API_URL: string =
 
 const SESSION_KEY = 'vistora360:session:v1';
 
+export interface SubscriptionInfo {
+  planId: string;
+  status: 'trial' | 'active' | 'past_due' | 'canceled';
+  currentPeriodEnd: string | null;
+  cancelAtPeriodEnd: boolean;
+  provider: string | null;
+  providerSubscriptionId: string | null;
+}
+
 export interface AgencyInfo {
   id: string;
   name: string;
   contactEmail: string | null;
   contactPhone: string | null;
+  subscription?: SubscriptionInfo;
+}
+
+export interface PlanInfo {
+  id: string;
+  name: string;
+  tagline: string;
+  priceCents: number;
+  currency: 'BRL';
+  interval: 'month';
+  publishedLimit: number | null;
+  features: string[];
+  highlighted?: boolean;
+}
+
+export interface BillingInfo {
+  plans: PlanInfo[];
+  plan: PlanInfo;
+  subscription: SubscriptionInfo;
+  usage: { published: number; limit: number | null };
+  checkout: { provider: string; configured: boolean; mode: 'demo' | 'real' };
+}
+
+export interface CheckoutResult {
+  mode: 'demo' | 'mercado_pago';
+  checkoutUrl: string | null;
+  planId: string;
+  message: string;
 }
 
 export interface PublicTour {
@@ -134,6 +171,19 @@ export const api = {
       token,
     );
     return agency;
+  },
+  getBilling(token: string): Promise<BillingInfo> {
+    return request<BillingInfo>('/billing', {}, token);
+  },
+  checkout(token: string, planId: string): Promise<CheckoutResult> {
+    return request<CheckoutResult>(
+      '/billing/checkout',
+      { method: 'POST', body: JSON.stringify({ planId }) },
+      token,
+    );
+  },
+  cancelSubscription(token: string): Promise<{ subscription: SubscriptionInfo; message: string }> {
+    return request('/billing/cancel', { method: 'POST' }, token);
   },
   getPublicTour(slug: string): Promise<PublicTour> {
     return request<PublicTour>(`/public/tours/${encodeURIComponent(slug)}`);

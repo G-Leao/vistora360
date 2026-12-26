@@ -1,0 +1,271 @@
+import { randomUUID } from 'node:crypto';
+import pg from 'pg';
+
+export interface Agency {
+  id: string;
+  name: string;
+  createdAt: string;
+}
+
+export interface User {
+  id: string;
+  agencyId: string;
+  name: string;
+  email: string;
+  passwordHash: string;
+  createdAt: string;
+}
+
+export type PropertyStatus = 'draft' | 'published';
+
+export interface PropertyRecord {
+  id: string;
+  agencyId: string;
+  name: string;
+  description: string | null;
+  status: PropertyStatus;
+  slug: string;
+  tour: unknown;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Store {
+  createAgency(name: string): Promise<Agency>;
+  createUser(input: Omit<User, 'id' | 'createdAt'>): Promise<User>;
+  findUserByEmail(email: string): Promise<User | null>;
+  findUserById(id: string): Promise<User | null>;
+  findAgencyById(id: string): Promise<Agency | null>;
+  listProperties(agencyId: string): Promise<PropertyRecord[]>;
+  getProperty(agencyId: string, id: string): Promise<PropertyRecord | null>;
+  createProperty(
+    input: Omit<PropertyRecord, 'id' | 'createdAt' | 'updatedAt'>,
+  ): Promise<PropertyRecord>;
+  updateProperty(
+    agencyId: string,
+    id: string,
+    patch: Partial<Pick<PropertyRecord, 'name' | 'description' | 'status' | 'slug' | 'tour'>>,
+  ): Promise<PropertyRecord | null>;
+  deleteProperty(agencyId: string, id: string): Promise<boolean>;
+  slugTaken(agencyId: string, slug: string, exceptId?: string): Promise<boolean>;
+}
+
+const now = () => new Date().toISOString();
+
+export class MemoryStore implements Store {
+  agencies = new Map<string, Agency>();
+  users = new Map<string, User>();
+  properties = new Map<string, PropertyRecord>();
+
+  async createAgency(name: string) {
+    const agency = { id: randomUUID(), name, createdAt: now() };
+    this.agencies.set(agency.id, agency);
+    return agency;
+  }
+  async createUser(input: Omit<User, 'id' | 'createdAt'>) {
+    const user = { ...input, id: randomUUID(), createdAt: now() };
+    this.users.set(user.id, user);
+    return user;
+  }
+  async findUserByEmail(email: string) {
+    return [...this.users.values()].find((u) => u.email === email) ?? null;
+  }
+  async findUserById(id: string) {
+    return this.users.get(id) ?? null;
+  }
+  async findAgencyById(id: string) {
+    return this.agencies.get(id) ?? null;
+  }
+  async listProperties(agencyId: string) {
+    return [...this.properties.values()]
+      .filter((p) => p.agencyId === agencyId)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+  async getProperty(agencyId: string, id: string) {
+    const p = this.properties.get(id);
+    return p && p.agencyId === agencyId ? p : null;
+  }
+  async createProperty(input: Omit<PropertyRecord, 'id' | 'createdAt' | 'updatedAt'>) {
+    const ts = now();
+    const property = { ...input, id: randomUUID(), createdAt: ts, updatedAt: ts };
+    this.properties.set(property.id, property);
+    return property;
+  }
+  async updateProperty(
+    agencyId: string,
+    id: string,
+    patch: Partial<Pick<PropertyRecord, 'name' | 'description' | 'status' | 'slug' | 'tour'>>,
+  ) {
+    const current = await this.getProperty(agencyId, id);
+    if (!current) return null;
+    const updated = { ...current, ...patch, updatedAt: now() };
+    this.properties.set(id, updated);
+    return updated;
+  }
+  async deleteProperty(agencyId: string, id: string) {
+    if (!(await this.getProperty(agencyId, id))) return false;
+    return this.properties.delete(id);
+  }
+  async slugTaken(agencyId: string, slug: string, exceptId?: string) {
+    return [...this.properties.values()].some(
+      (p) => p.agencyId === agencyId && p.slug === slug && p.id !== exceptId,
+    );
+  }
+}
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS agencies (
+  id UUID PRIMARY KEY, name TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS users (
+  id UUID PRIMARY KEY,
+  agency_id UUID NOT NULL REFERENCES agencies(id) ON DELETE CASCADE,
+  name TEXT NOT NULL, email TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS properties (
+  id UUID PRIMARY KEY,
+  agency_id UUID NOT NULL REFERENCES agencies(id) ON DELETE CASCADE,
+  name TEXT NOT NULL, description TEXT,
+  status TEXT NOT NULL DEFAULT 'draft',
+  slug TEXT NOT NULL, tour JSONB NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (agency_id, slug)
+);
+`;
+
+type Row = Record<string, unknown>;
+const agencyOf = (r: Row): Agency => ({
+  id: String(r.id),
+  name: String(r.name),
+  createdAt: new Date(r.created_at as string).toISOString(),
+});
+const userOf = (r: Row): User => ({
+  id: String(r.id),
+  agencyId: String(r.agency_id),
+  name: String(r.name),
+  email: String(r.email),
+  passwordHash: String(r.password_hash),
+  createdAt: new Date(r.created_at as string).toISOString(),
+});
+const propertyOf = (r: Row): PropertyRecord => ({
+  id: String(r.id),
+  agencyId: String(r.agency_id),
+  name: String(r.name),
+  description: (r.description as string | null) ?? null,
+  status: r.status as PropertyStatus,
+  slug: String(r.slug),
+  tour: r.tour,
+  createdAt: new Date(r.created_at as string).toISOString(),
+  updatedAt: new Date(r.updated_at as string).toISOString(),
+});
+
+export class PgStore implements Store {
+  private pool: pg.Pool;
+  private ready: Promise<void>;
+
+  constructor(connectionString: string) {
+    this.pool = new pg.Pool({ connectionString });
+    this.ready = this.pool.query(SCHEMA).then(() => undefined);
+  }
+
+  private async q(text: string, params: unknown[] = []) {
+    await this.ready;
+    return this.pool.query(text, params as never[]);
+  }
+
+  async createAgency(name: string) {
+    const { rows } = await this.q(
+      'INSERT INTO agencies (id, name) VALUES ($1, $2) RETURNING *',
+      [randomUUID(), name],
+    );
+    return agencyOf(rows[0]);
+  }
+  async createUser(input: Omit<User, 'id' | 'createdAt'>) {
+    const { rows } = await this.q(
+      'INSERT INTO users (id, agency_id, name, email, password_hash) VALUES ($1,$2,$3,$4,$5) RETURNING *',
+      [randomUUID(), input.agencyId, input.name, input.email, input.passwordHash],
+    );
+    return userOf(rows[0]);
+  }
+  async findUserByEmail(email: string) {
+    const { rows } = await this.q('SELECT * FROM users WHERE email = $1', [email]);
+    return rows[0] ? userOf(rows[0]) : null;
+  }
+  async findUserById(id: string) {
+    const { rows } = await this.q('SELECT * FROM users WHERE id = $1', [id]);
+    return rows[0] ? userOf(rows[0]) : null;
+  }
+  async findAgencyById(id: string) {
+    const { rows } = await this.q('SELECT * FROM agencies WHERE id = $1', [id]);
+    return rows[0] ? agencyOf(rows[0]) : null;
+  }
+  async listProperties(agencyId: string) {
+    const { rows } = await this.q(
+      'SELECT * FROM properties WHERE agency_id = $1 ORDER BY updated_at DESC',
+      [agencyId],
+    );
+    return rows.map(propertyOf);
+  }
+  async getProperty(agencyId: string, id: string) {
+    const { rows } = await this.q(
+      'SELECT * FROM properties WHERE agency_id = $1 AND id = $2',
+      [agencyId, id],
+    );
+    return rows[0] ? propertyOf(rows[0]) : null;
+  }
+  async createProperty(input: Omit<PropertyRecord, 'id' | 'createdAt' | 'updatedAt'>) {
+    const { rows } = await this.q(
+      `INSERT INTO properties (id, agency_id, name, description, status, slug, tour)
+       VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+      [
+        randomUUID(),
+        input.agencyId,
+        input.name,
+        input.description,
+        input.status,
+        input.slug,
+        JSON.stringify(input.tour),
+      ],
+    );
+    return propertyOf(rows[0]);
+  }
+  async updateProperty(
+    agencyId: string,
+    id: string,
+    patch: Partial<Pick<PropertyRecord, 'name' | 'description' | 'status' | 'slug' | 'tour'>>,
+  ) {
+    const current = await this.getProperty(agencyId, id);
+    if (!current) return null;
+    const next = { ...current, ...patch };
+    const { rows } = await this.q(
+      `UPDATE properties SET name=$3, description=$4, status=$5, slug=$6, tour=$7, updated_at=now()
+       WHERE agency_id=$1 AND id=$2 RETURNING *`,
+      [
+        agencyId,
+        id,
+        next.name,
+        next.description,
+        next.status,
+        next.slug,
+        JSON.stringify(next.tour),
+      ],
+    );
+    return rows[0] ? propertyOf(rows[0]) : null;
+  }
+  async deleteProperty(agencyId: string, id: string) {
+    const { rowCount } = await this.q(
+      'DELETE FROM properties WHERE agency_id = $1 AND id = $2',
+      [agencyId, id],
+    );
+    return (rowCount ?? 0) > 0;
+  }
+  async slugTaken(agencyId: string, slug: string, exceptId?: string) {
+    const { rows } = await this.q(
+      'SELECT 1 FROM properties WHERE agency_id = $1 AND slug = $2 AND id <> $3',
+      [agencyId, slug, exceptId ?? '00000000-0000-0000-0000-000000000000'],
+    );
+    return rows.length > 0;
+  }
+}

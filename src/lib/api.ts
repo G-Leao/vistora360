@@ -1,0 +1,97 @@
+import type { Tour } from './types';
+
+/** Base da API. Em dev, o Vite faz proxy de /api para a API local. */
+export const API_URL: string =
+  (import.meta.env.VITE_API_URL as string | undefined) ?? '/api/v1';
+
+const SESSION_KEY = 'vistora360:session:v1';
+
+export interface Session {
+  token: string;
+  user: { id: string; name: string; email: string };
+  agency: { id: string; name: string } | null;
+}
+
+export interface ApiProperty {
+  id: string;
+  name: string;
+  description: string | null;
+  status: 'draft' | 'published';
+  slug: string;
+  roomsCount: number;
+  tour: Tour;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export function loadSession(): Session | null {
+  try {
+    const raw = localStorage.getItem(SESSION_KEY);
+    return raw ? (JSON.parse(raw) as Session) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveSession(session: Session | null) {
+  try {
+    if (session) localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+    else localStorage.removeItem(SESSION_KEY);
+  } catch {
+    // armazenamento indisponível: a sessão dura só nesta aba
+  }
+}
+
+async function request<T>(path: string, init: RequestInit = {}, token?: string): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}${path}`, {
+      ...init,
+      headers: {
+        'content-type': 'application/json',
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+        ...init.headers,
+      },
+    });
+  } catch {
+    throw new Error('Não foi possível falar com a API. Ela está rodando?');
+  }
+  if (res.status === 204) return undefined as T;
+  const body = (await res.json().catch(() => null)) as { error?: string } | null;
+  if (!res.ok) {
+    throw new Error(body?.error ?? `Erro ${res.status} na API.`);
+  }
+  return body as T;
+}
+
+export const api = {
+  register(input: { agencyName: string; name: string; email: string; password: string }) {
+    return request<Session>('/auth/register', { method: 'POST', body: JSON.stringify(input) });
+  },
+  login(input: { email: string; password: string }) {
+    return request<Session>('/auth/login', { method: 'POST', body: JSON.stringify(input) });
+  },
+  async listProperties(token: string): Promise<ApiProperty[]> {
+    const { properties } = await request<{ properties: ApiProperty[] }>('/properties', {}, token);
+    return properties;
+  },
+  async createProperty(token: string, tour: Tour): Promise<ApiProperty> {
+    const { property } = await request<{ property: ApiProperty }>(
+      '/properties',
+      { method: 'POST', body: JSON.stringify({ tour }) },
+      token,
+    );
+    return property;
+  },
+  async updateProperty(token: string, id: string, tour: Tour): Promise<ApiProperty> {
+    const { property } = await request<{ property: ApiProperty }>(
+      `/properties/${id}`,
+      { method: 'PUT', body: JSON.stringify({ tour }) },
+      token,
+    );
+    return property;
+  },
+  deleteProperty(token: string, id: string) {
+    return request<void>(`/properties/${id}`, { method: 'DELETE' }, token);
+  },
+};

@@ -5,6 +5,7 @@ import {
   Building2,
   Check,
   CreditCard,
+  Download,
   Eye,
   EyeOff,
   Globe,
@@ -33,6 +34,7 @@ import type {
   LeadInfo,
   LeadStatus,
   MetricsInfo,
+  MetricsPeriod,
   Session,
 } from '../lib/api';
 import { formatDuration } from '../lib/analytics';
@@ -62,6 +64,9 @@ interface Props {
   }) => Promise<AgencyInfo>;
   billing: BillingInfo | null;
   metrics: MetricsInfo | null;
+  metricsPeriod: MetricsPeriod;
+  onMetricsPeriod: (period: MetricsPeriod) => void;
+  onExportLeads: (status: LeadStatus | 'all') => Promise<void>;
   leads: LeadInfo[];
   onLeadStatus: (lead: LeadInfo, status: LeadStatus) => Promise<void>;
   onCheckout: (planId: string) => Promise<void>;
@@ -85,6 +90,9 @@ export default function Panel({
   onSaveContact,
   billing,
   metrics,
+  metricsPeriod,
+  onMetricsPeriod,
+  onExportLeads,
   leads,
   onLeadStatus,
   onCheckout,
@@ -105,6 +113,7 @@ export default function Panel({
   const [checkoutBusy, setCheckoutBusy] = useState<string | null>(null);
   const [leadFilter, setLeadFilter] = useState<'all' | LeadStatus>('all');
   const [leadBusy, setLeadBusy] = useState<string | null>(null);
+  const [exportBusy, setExportBusy] = useState(false);
   if (session?.agency && contactLoadedFor !== session.agency.id) {
     setContactLoadedFor(session.agency.id);
     setContactEmail(session.agency.contactEmail ?? '');
@@ -353,6 +362,25 @@ export default function Panel({
           <h2>
             <BarChart3 size={20} /> Métricas dos tours
           </h2>
+          <div className="panel-tabs metrics-period" role="tablist" aria-label="Período do relatório">
+            {(
+              [
+                ['7d', '7 dias'],
+                ['30d', '30 dias'],
+                ['90d', '90 dias'],
+                ['all', 'Tudo'],
+              ] as const
+            ).map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                className={metricsPeriod === value ? 'btn primary small' : 'btn small'}
+                onClick={() => onMetricsPeriod(value)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
           {!metrics ? (
             <p className="panel-hint">Carregando métricas…</p>
           ) : (
@@ -386,6 +414,35 @@ export default function Panel({
                   <span>tempo médio no tour</span>
                 </div>
               </div>
+              {metrics.daily.length > 0 && (
+                <div className="metrics-daily" aria-label="Visitas e leads por dia">
+                  {metrics.daily.map((day) => {
+                    const max = Math.max(1, ...metrics.daily.map((d) => d.visits));
+                    const label = new Date(`${day.date}T12:00:00`).toLocaleDateString('pt-BR', {
+                      day: '2-digit',
+                      month: '2-digit',
+                    });
+                    return (
+                      <div
+                        key={day.date}
+                        className="metrics-day"
+                        title={`${label}: ${day.visits} visita(s), ${day.leads} lead(s)`}
+                      >
+                        <span
+                          className="metrics-bar"
+                          style={{ height: `${Math.max(4, (day.visits / max) * 100)}%` }}
+                        />
+                        {day.leads > 0 && <span className="metrics-lead-dot" />}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+              {metrics.daily.length > 0 && (
+                <p className="panel-hint metrics-daily-hint">
+                  Barras: visitas por dia no período. Ponto destacado: dia com lead novo.
+                </p>
+              )}
               {metrics.properties.length === 0 ? (
                 <p className="panel-hint">
                   Cadastre e publique um imóvel para começar a medir visitas e leads.
@@ -468,6 +525,21 @@ export default function Panel({
                 {label}
               </button>
             ))}
+            <button
+              type="button"
+              className="btn small metrics-export"
+              disabled={exportBusy || leads.length === 0}
+              onClick={() => {
+                setExportBusy(true);
+                void onExportLeads(leadFilter)
+                  .catch((err: unknown) =>
+                    notify(err instanceof Error ? err.message : 'Não foi possível exportar os leads.'),
+                  )
+                  .finally(() => setExportBusy(false));
+              }}
+            >
+              <Download size={15} /> Exportar planilha
+            </button>
           </div>
           {leads.filter((l) => leadFilter === 'all' || l.status === leadFilter).length === 0 ? (
             <div className="empty-card">

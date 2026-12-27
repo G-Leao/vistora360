@@ -521,3 +521,25 @@ h1, h2, .brand h1 { font-family: 'Bricolage Grotesque', 'Manrope', sans-serif; }
 .lead-message { margin: 8px 0 0; color: var(--muted); line-height: 1.55; }
 .lead-card .btn-row { margin-top: 14px; }
 .lead-card a.btn { text-decoration: none; }
+
+/* Fase 5: relatório por período, gráfico diário e exportação de leads */
+.metrics-period { margin-bottom: 14px; flex-wrap: wrap; }
+.metrics-daily {
+  display: flex; align-items: flex-end; gap: 3px; height: 96px;
+  background: var(--ink-2); border: 1px solid var(--line);
+  border-radius: var(--radius); padding: 14px 16px; margin-bottom: 8px;
+}
+.metrics-day {
+  position: relative; flex: 1; height: 100%;
+  display: flex; align-items: flex-end; min-width: 3px;
+}
+.metrics-bar {
+  width: 100%; border-radius: 4px 4px 0 0;
+  background: var(--accent-2); opacity: 0.85;
+}
+.metrics-lead-dot {
+  position: absolute; top: -2px; left: 50%; transform: translateX(-50%);
+  width: 8px; height: 8px; border-radius: 999px; background: var(--accent);
+}
+.metrics-daily-hint { margin: 0 0 14px; }
+.metrics-export { margin-left: auto; }

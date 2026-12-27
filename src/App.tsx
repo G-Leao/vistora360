@@ -13,6 +13,7 @@ import {
   type LeadInfo,
   type LeadStatus,
   type MetricsInfo,
+  type MetricsPeriod,
   type Session,
 } from './lib/api';
 import Library from './components/Library';
@@ -42,6 +43,7 @@ export default function App() {
   const [panelTour, setPanelTour] = useState<Tour | null>(null);
   const [billing, setBilling] = useState<BillingInfo | null>(null);
   const [metrics, setMetrics] = useState<MetricsInfo | null>(null);
+  const [metricsPeriod, setMetricsPeriod] = useState<MetricsPeriod>('30d');
   const [leads, setLeads] = useState<LeadInfo[]>([]);
   const syncTimer = useRef<number | undefined>(undefined);
 
@@ -68,7 +70,7 @@ export default function App() {
         if (!cancelled) setBilling(null);
       });
     api
-      .getMetrics(session.token)
+      .getMetrics(session.token, metricsPeriod)
       .then((info) => {
         if (!cancelled) setMetrics(info);
       })
@@ -219,7 +221,7 @@ export default function App() {
     try {
       await api.deleteProperty(session.token, property.id);
       setProperties((prev) => prev.filter((p) => p.id !== property.id));
-      void api.getMetrics(session.token).then(setMetrics).catch(() => undefined);
+      void api.getMetrics(session.token, metricsPeriod).then(setMetrics).catch(() => undefined);
       void api.listLeads(session.token).then(setLeads).catch(() => undefined);
       notify(`"${property.name}" excluído da conta.`);
     } catch (e) {
@@ -239,7 +241,7 @@ export default function App() {
           : `"${property.name}" despublicado. O link público saiu do ar.`,
       );
       void api.getBilling(session.token).then(setBilling).catch(() => undefined);
-      void api.getMetrics(session.token).then(setMetrics).catch(() => undefined);
+      void api.getMetrics(session.token, metricsPeriod).then(setMetrics).catch(() => undefined);
     } catch (e) {
       notify(e instanceof Error ? e.message : 'Não foi possível publicar o tour.');
     }
@@ -273,6 +275,23 @@ export default function App() {
           ? `Lead de ${lead.name} arquivado.`
           : `Lead de ${lead.name} reaberto.`,
     );
+  }
+
+  function handleMetricsPeriod(period: MetricsPeriod) {
+    setMetricsPeriod(period);
+    if (!session) return;
+    void api
+      .getMetrics(session.token, period)
+      .then(setMetrics)
+      .catch(() => notify('Não foi possível carregar o relatório desse período.'));
+  }
+
+  async function handleExportLeads(status: LeadStatus | 'all') {
+    if (!session) return;
+    const csv = await api.exportLeadsCsv(session.token, { status, period: metricsPeriod });
+    const stamp = new Date().toISOString().slice(0, 10);
+    downloadTextFile(`vistora360-leads-${stamp}.csv`, csv, 'text/csv;charset=utf-8');
+    notify('Planilha de leads baixada.');
   }
 
   async function saveContact(patch: {
@@ -321,6 +340,9 @@ export default function App() {
           onSaveContact={saveContact}
           billing={billing}
           metrics={metrics}
+          metricsPeriod={metricsPeriod}
+          onMetricsPeriod={handleMetricsPeriod}
+          onExportLeads={handleExportLeads}
           leads={leads}
           onLeadStatus={handleLeadStatus}
           onCheckout={handleCheckout}

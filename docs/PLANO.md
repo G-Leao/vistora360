@@ -47,7 +47,7 @@ saírem do JSON).
 - Fica para depois: equipe (convites e papéis dono/corretor/editor) e
   ativar a chave real do Mercado Pago no piloto.
 
-## Fase 4 — Métricas e captação (esta entrega)
+## Fase 4 — Métricas e captação (entregue)
 
 - Eventos anônimos de visita por imóvel (`visit_events`): abertura do tour
   (sessão deduplicada em 30 min, sem IP nem dado pessoal), entrada em cada
@@ -62,9 +62,24 @@ saírem do JSON).
   caixa de leads com filtro por status (novo/contatado/arquivado) e chamada
   direta no WhatsApp do interessado.
 - Fica para depois: aviso de lead novo por e-mail/WhatsApp para a
-  imobiliária e relatório por período (7/30 dias).
+  imobiliária.
 
 ## Fase 5 — Escala e polimento
 
+Parte 1 entregue: relatório por período e exportação de leads.
+
+- Relatório no painel com janela de 7, 30 ou 90 dias (ou o histórico
+  todo), contando dias de calendário em America/Sao_Paulo: totais,
+  métricas por imóvel e série diária de visitas com destaque nos dias
+  em que entrou lead. A mesma janela vale para a métrica de um imóvel
+  só (`GET /api/v1/metrics?period=7d|30d|90d|all`).
+- Exportação da caixa de leads em CSV para Excel em português
+  (separador ponto e vírgula, BOM, data local, texto que viraria
+  fórmula neutralizado), respeitando filtro de status e período
+  (`GET /api/v1/leads/export.csv`).
+
+Próximos itens da fase:
+
 - Domínio próprio da imobiliária, marca personalizada no tour, PWA,
   tour guiado automático, vários andares, medidas por cômodo.
+- Aviso de lead novo por e-mail/WhatsApp para a imobiliária.

@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import {
+  Archive,
+  BarChart3,
   Building2,
   Check,
   CreditCard,
@@ -7,18 +9,34 @@ import {
   EyeOff,
   Globe,
   Home,
+  Inbox,
   Link2,
   LogIn,
   LogOut,
+  Mail,
   MessageCircle,
   Pencil,
+  Phone,
   Play,
   Plus,
+  RotateCcw,
+  Timer,
   Trash2,
   UserPlus,
+  Users,
 } from 'lucide-react';
 import type { Tour } from '../lib/types';
-import type { AgencyInfo, ApiProperty, BillingInfo, Session } from '../lib/api';
+import type {
+  AgencyInfo,
+  ApiProperty,
+  BillingInfo,
+  LeadInfo,
+  LeadStatus,
+  MetricsInfo,
+  Session,
+} from '../lib/api';
+import { formatDuration } from '../lib/analytics';
+import { whatsappDigits } from '../lib/share';
 import { copyText, publicTourUrl, whatsappShareUrl } from '../lib/share';
 
 interface Props {
@@ -43,6 +61,9 @@ interface Props {
     contactPhone: string | null;
   }) => Promise<AgencyInfo>;
   billing: BillingInfo | null;
+  metrics: MetricsInfo | null;
+  leads: LeadInfo[];
+  onLeadStatus: (lead: LeadInfo, status: LeadStatus) => Promise<void>;
   onCheckout: (planId: string) => Promise<void>;
   onCancelSubscription: () => Promise<void>;
   notify: (msg: string) => void;
@@ -63,6 +84,9 @@ export default function Panel({
   onTogglePublish,
   onSaveContact,
   billing,
+  metrics,
+  leads,
+  onLeadStatus,
   onCheckout,
   onCancelSubscription,
   notify,
@@ -79,6 +103,8 @@ export default function Panel({
   const [contactPhone, setContactPhone] = useState('');
   const [contactLoadedFor, setContactLoadedFor] = useState<string | null>(null);
   const [checkoutBusy, setCheckoutBusy] = useState<string | null>(null);
+  const [leadFilter, setLeadFilter] = useState<'all' | LeadStatus>('all');
+  const [leadBusy, setLeadBusy] = useState<string | null>(null);
   if (session?.agency && contactLoadedFor !== session.agency.id) {
     setContactLoadedFor(session.agency.id);
     setContactEmail(session.agency.contactEmail ?? '');
@@ -321,6 +347,227 @@ export default function Panel({
             ))}
           </div>
         )}
+
+
+        <section className="panel-metrics">
+          <h2>
+            <BarChart3 size={20} /> Métricas dos tours
+          </h2>
+          {!metrics ? (
+            <p className="panel-hint">Carregando métricas…</p>
+          ) : (
+            <>
+              <div className="metrics-totals">
+                <div className="metric-card">
+                  <Eye size={18} />
+                  <strong>{metrics.totals.visits}</strong>
+                  <span>visitas aos tours</span>
+                </div>
+                <div className="metric-card">
+                  <Users size={18} />
+                  <strong>{metrics.totals.uniqueVisitors}</strong>
+                  <span>visitantes únicos</span>
+                </div>
+                <div className="metric-card">
+                  <MessageCircle size={18} />
+                  <strong>{metrics.totals.whatsappClicks}</strong>
+                  <span>cliques no WhatsApp</span>
+                </div>
+                <div className="metric-card">
+                  <Inbox size={18} />
+                  <strong>{metrics.totals.leads}</strong>
+                  <span>
+                    leads · {metrics.totals.conversionRate.toLocaleString('pt-BR')}% das visitas
+                  </span>
+                </div>
+                <div className="metric-card">
+                  <Timer size={18} />
+                  <strong>{formatDuration(metrics.totals.avgDurationSeconds)}</strong>
+                  <span>tempo médio no tour</span>
+                </div>
+              </div>
+              {metrics.properties.length === 0 ? (
+                <p className="panel-hint">
+                  Cadastre e publique um imóvel para começar a medir visitas e leads.
+                </p>
+              ) : (
+                <div className="metrics-list">
+                  {metrics.properties.map((m) => (
+                    <article key={m.propertyId} className="metrics-row">
+                      <div className="metrics-row-head">
+                        <strong>{m.name}</strong>
+                        <small>
+                          {m.status === 'published' ? `Publicado · /tour/${m.slug}` : 'Rascunho'}
+                          {m.lastVisitAt
+                            ? ` · última visita em ${new Date(m.lastVisitAt).toLocaleDateString('pt-BR')}`
+                            : ' · nenhuma visita ainda'}
+                        </small>
+                      </div>
+                      <dl className="metrics-numbers">
+                        <div><dt>Visitas</dt><dd>{m.visits}</dd></div>
+                        <div><dt>Únicos</dt><dd>{m.uniqueVisitors}</dd></div>
+                        <div><dt>Cômodos vistos</dt><dd>{m.roomViews}</dd></div>
+                        <div><dt>WhatsApp</dt><dd>{m.whatsappClicks}</dd></div>
+                        <div><dt>Leads</dt><dd>{m.leads}</dd></div>
+                        <div>
+                          <dt>Conversão</dt>
+                          <dd>{m.conversionRate.toLocaleString('pt-BR')}%</dd>
+                        </div>
+                        <div><dt>Tempo médio</dt><dd>{formatDuration(m.avgDurationSeconds)}</dd></div>
+                      </dl>
+                      {(m.topRooms.length > 0 || m.sources.length > 0) && (
+                        <p className="metrics-detail">
+                          {m.topRooms.length > 0 &&
+                            `Cômodos mais vistos: ${m.topRooms
+                              .map((r) => `${r.roomName} (${r.views})`)
+                              .join(' · ')}`}
+                          {m.topRooms.length > 0 && m.sources.length > 0 && ' — '}
+                          {m.sources.length > 0 &&
+                            `Origem: ${m.sources
+                              .map((src) => `${src.source} (${src.visits})`)
+                              .join(' · ')}`}
+                        </p>
+                      )}
+                    </article>
+                  ))}
+                </div>
+              )}
+              <p className="panel-hint">
+                Dica: cole o link do anúncio com <code>?utm_source=instagram</code> (ou facebook,
+                google…) no fim para saber de onde cada visita veio.
+              </p>
+            </>
+          )}
+        </section>
+
+        <section className="panel-leads">
+          <h2>
+            <Inbox size={20} /> Caixa de leads
+            {leads.some((l) => l.status === 'new') && (
+              <span className="lead-new-count">
+                {leads.filter((l) => l.status === 'new').length} novo
+                {leads.filter((l) => l.status === 'new').length === 1 ? '' : 's'}
+              </span>
+            )}
+          </h2>
+          <div className="panel-tabs" role="tablist" aria-label="Filtrar leads">
+            {(
+              [
+                ['all', 'Todos'],
+                ['new', 'Novos'],
+                ['contacted', 'Contatados'],
+                ['archived', 'Arquivados'],
+              ] as const
+            ).map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                className={leadFilter === value ? 'btn primary small' : 'btn small'}
+                onClick={() => setLeadFilter(value)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {leads.filter((l) => leadFilter === 'all' || l.status === leadFilter).length === 0 ? (
+            <div className="empty-card">
+              <p>
+                Nenhum lead aqui ainda. Quando alguém preencher o formulário de interesse no tour
+                público, o contato cai nesta caixa.
+              </p>
+            </div>
+          ) : (
+            <div className="leads-list">
+              {leads
+                .filter((l) => leadFilter === 'all' || l.status === leadFilter)
+                .map((lead) => {
+                  const digits = whatsappDigits(lead.phone);
+                  const busy = leadBusy === lead.id;
+                  const changeStatus = (status: LeadStatus) => {
+                    setLeadBusy(lead.id);
+                    void onLeadStatus(lead, status)
+                      .catch((err: unknown) =>
+                        notify(err instanceof Error ? err.message : 'Não foi possível atualizar o lead.'),
+                      )
+                      .finally(() => setLeadBusy(null));
+                  };
+                  return (
+                    <article key={lead.id} className={`lead-card status-${lead.status}`}>
+                      <div className="lead-head">
+                        <strong>{lead.name}</strong>
+                        <span className="lead-status">
+                          {lead.status === 'new'
+                            ? 'Novo'
+                            : lead.status === 'contacted'
+                              ? 'Contatado'
+                              : 'Arquivado'}
+                        </span>
+                      </div>
+                      <p className="lead-meta">
+                        {lead.propertyName ?? 'Imóvel'} · origem {lead.source} ·{' '}
+                        {new Date(lead.createdAt).toLocaleString('pt-BR', {
+                          day: '2-digit',
+                          month: '2-digit',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </p>
+                      <p className="lead-contact">
+                        <Phone size={15} /> {lead.phone}
+                        {lead.email && (
+                          <>
+                            {' · '}
+                            <Mail size={15} /> {lead.email}
+                          </>
+                        )}
+                      </p>
+                      {lead.message && <p className="lead-message">“{lead.message}”</p>}
+                      <div className="btn-row">
+                        {digits.length >= 12 && (
+                          <a
+                            className="btn small primary"
+                            href={`https://wa.me/${digits}?text=${encodeURIComponent(
+                              `Olá, ${lead.name.split(' ')[0]}! Recebi seu interesse no imóvel ${lead.propertyName ?? ''} pelo tour virtual. Posso te passar mais detalhes?`,
+                            )}`}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            <MessageCircle size={15} /> Chamar no WhatsApp
+                          </a>
+                        )}
+                        {lead.status === 'new' && (
+                          <button
+                            className="btn small"
+                            disabled={busy}
+                            onClick={() => changeStatus('contacted')}
+                          >
+                            <Check size={15} /> Marcar contatado
+                          </button>
+                        )}
+                        {lead.status !== 'archived' ? (
+                          <button
+                            className="btn small ghost"
+                            disabled={busy}
+                            onClick={() => changeStatus('archived')}
+                          >
+                            <Archive size={15} /> Arquivar
+                          </button>
+                        ) : (
+                          <button
+                            className="btn small ghost"
+                            disabled={busy}
+                            onClick={() => changeStatus('new')}
+                          >
+                            <RotateCcw size={15} /> Reabrir
+                          </button>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+            </div>
+          )}
+        </section>
 
         <section className="panel-plans">
           <h2>Plano e assinatura</h2>

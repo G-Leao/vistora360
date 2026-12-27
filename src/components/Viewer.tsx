@@ -20,9 +20,11 @@ interface Props {
   onEdit?: () => void;
   /** Dentro da página pública (não tela cheia fixa). */
   embedded?: boolean;
+  /** Avisa quando o visitante entra em outro cômodo (métricas da Fase 4). */
+  onRoomChange?: (room: { id: string; name: string }) => void;
 }
 
-export default function Viewer({ tour, onBack, onEdit, embedded }: Props) {
+export default function Viewer({ tour, onBack, onEdit, embedded, onRoomChange }: Props) {
   const [roomId, setRoomId] = useState(tour.rooms[0]?.id ?? '');
   const room = tour.rooms.find((r) => r.id === roomId) ?? tour.rooms[0];
   const [camera, setCamera] = useState<CameraState>({
@@ -52,6 +54,7 @@ export default function Viewer({ tour, onBack, onEdit, embedded }: Props) {
     setFading(true);
     setTimeout(() => {
       setRoomId(next.id);
+      onRoomChange?.({ id: next.id, name: next.name });
       setCamera({ yaw: next.entryYaw, pitch: 0, fov: 72 });
       setPlanOpen(false);
       setFading(false);

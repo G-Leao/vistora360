@@ -50,6 +50,53 @@ export interface CheckoutResult {
   message: string;
 }
 
+export interface PropertyMetrics {
+  propertyId: string;
+  name: string;
+  slug: string;
+  status: 'draft' | 'published';
+  visits: number;
+  uniqueVisitors: number;
+  roomViews: number;
+  topRooms: { roomId: string; roomName: string; views: number }[];
+  whatsappClicks: number;
+  leads: number;
+  conversionRate: number;
+  avgDurationSeconds: number | null;
+  sources: { source: string; visits: number }[];
+  lastVisitAt: string | null;
+}
+
+export interface MetricsInfo {
+  totals: {
+    visits: number;
+    uniqueVisitors: number;
+    roomViews: number;
+    whatsappClicks: number;
+    leads: number;
+    conversionRate: number;
+    avgDurationSeconds: number | null;
+  };
+  properties: PropertyMetrics[];
+}
+
+export type LeadStatus = 'new' | 'contacted' | 'archived';
+
+export interface LeadInfo {
+  id: string;
+  propertyId: string;
+  propertyName: string | null;
+  propertySlug: string | null;
+  name: string;
+  phone: string;
+  email: string | null;
+  message: string | null;
+  source: string;
+  status: LeadStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface PublicTour {
   property: {
     name: string;
@@ -187,5 +234,60 @@ export const api = {
   },
   getPublicTour(slug: string): Promise<PublicTour> {
     return request<PublicTour>(`/public/tours/${encodeURIComponent(slug)}`);
+  },
+  /** Evento de visita: nunca quebra a página se a medição falhar. */
+  trackEvent(
+    slug: string,
+    event: {
+      type: 'view' | 'room' | 'whatsapp_click' | 'duration';
+      sessionId: string;
+      roomId?: string | null;
+      source?: string;
+      durationSeconds?: number | null;
+    },
+  ): void {
+    try {
+      void fetch(`${API_URL}/public/tours/${encodeURIComponent(slug)}/events`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(event),
+        keepalive: true,
+      }).catch(() => undefined);
+    } catch {
+      // medição é opcional: o tour continua funcionando sem ela
+    }
+  },
+  sendLead(
+    slug: string,
+    lead: {
+      name: string;
+      phone: string;
+      email?: string | null;
+      message?: string | null;
+      source?: string;
+      sessionId?: string;
+      consent: true;
+      website?: string;
+    },
+  ): Promise<{ received: boolean; message?: string }> {
+    return request(`/public/tours/${encodeURIComponent(slug)}/leads`, {
+      method: 'POST',
+      body: JSON.stringify(lead),
+    });
+  },
+  getMetrics(token: string): Promise<MetricsInfo> {
+    return request<MetricsInfo>('/metrics', {}, token);
+  },
+  async listLeads(token: string): Promise<LeadInfo[]> {
+    const { leads } = await request<{ leads: LeadInfo[] }>('/leads', {}, token);
+    return leads;
+  },
+  async updateLeadStatus(token: string, id: string, status: LeadStatus): Promise<LeadInfo> {
+    const { lead } = await request<{ lead: LeadInfo }>(
+      `/leads/${id}`,
+      { method: 'PATCH', body: JSON.stringify({ status }) },
+      token,
+    );
+    return lead;
   },
 };

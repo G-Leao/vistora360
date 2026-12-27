@@ -10,6 +10,9 @@ import {
   saveSession,
   type ApiProperty,
   type BillingInfo,
+  type LeadInfo,
+  type LeadStatus,
+  type MetricsInfo,
   type Session,
 } from './lib/api';
 import Library from './components/Library';
@@ -38,6 +41,8 @@ export default function App() {
   const [panelLoading, setPanelLoading] = useState(false);
   const [panelTour, setPanelTour] = useState<Tour | null>(null);
   const [billing, setBilling] = useState<BillingInfo | null>(null);
+  const [metrics, setMetrics] = useState<MetricsInfo | null>(null);
+  const [leads, setLeads] = useState<LeadInfo[]>([]);
   const syncTimer = useRef<number | undefined>(undefined);
 
   useEffect(() => {
@@ -61,6 +66,22 @@ export default function App() {
       })
       .catch(() => {
         if (!cancelled) setBilling(null);
+      });
+    api
+      .getMetrics(session.token)
+      .then((info) => {
+        if (!cancelled) setMetrics(info);
+      })
+      .catch(() => {
+        if (!cancelled) setMetrics(null);
+      });
+    api
+      .listLeads(session.token)
+      .then((list) => {
+        if (!cancelled) setLeads(list);
+      })
+      .catch(() => {
+        if (!cancelled) setLeads([]);
       });
     api
       .listProperties(session.token)
@@ -165,6 +186,8 @@ export default function App() {
     saveSession(null);
     setSession(null);
     setBilling(null);
+    setMetrics(null);
+    setLeads([]);
     setPanelTour(null);
     setScreen({ kind: 'library' });
   }
@@ -196,6 +219,8 @@ export default function App() {
     try {
       await api.deleteProperty(session.token, property.id);
       setProperties((prev) => prev.filter((p) => p.id !== property.id));
+      void api.getMetrics(session.token).then(setMetrics).catch(() => undefined);
+      void api.listLeads(session.token).then(setLeads).catch(() => undefined);
       notify(`"${property.name}" excluído da conta.`);
     } catch (e) {
       notify(e instanceof Error ? e.message : 'Não foi possível excluir o imóvel.');
@@ -214,6 +239,7 @@ export default function App() {
           : `"${property.name}" despublicado. O link público saiu do ar.`,
       );
       void api.getBilling(session.token).then(setBilling).catch(() => undefined);
+      void api.getMetrics(session.token).then(setMetrics).catch(() => undefined);
     } catch (e) {
       notify(e instanceof Error ? e.message : 'Não foi possível publicar o tour.');
     }
@@ -234,6 +260,19 @@ export default function App() {
     const result = await api.cancelSubscription(session.token);
     notify(result.message);
     void api.getBilling(session.token).then(setBilling).catch(() => undefined);
+  }
+
+  async function handleLeadStatus(lead: LeadInfo, status: LeadStatus) {
+    if (!session) return;
+    const updated = await api.updateLeadStatus(session.token, lead.id, status);
+    setLeads((prev) => prev.map((l) => (l.id === lead.id ? updated : l)));
+    notify(
+      status === 'contacted'
+        ? `${lead.name} marcado como contatado.`
+        : status === 'archived'
+          ? `Lead de ${lead.name} arquivado.`
+          : `Lead de ${lead.name} reaberto.`,
+    );
   }
 
   async function saveContact(patch: {
@@ -281,6 +320,9 @@ export default function App() {
           onTogglePublish={(p) => void togglePublish(p)}
           onSaveContact={saveContact}
           billing={billing}
+          metrics={metrics}
+          leads={leads}
+          onLeadStatus={handleLeadStatus}
           onCheckout={handleCheckout}
           onCancelSubscription={handleCancelSubscription}
           notify={notify}

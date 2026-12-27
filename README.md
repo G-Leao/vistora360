@@ -7,7 +7,7 @@ Carregue a planta, adicione a foto 360° de cada cômodo, ligue as portas — e 
 ![React](https://img.shields.io/badge/React-19-61dafb?logo=react&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5-3178c6?logo=typescript&logoColor=white)
 ![Vite](https://img.shields.io/badge/Vite-6-646cff?logo=vite&logoColor=white)
-![Testes](https://img.shields.io/badge/testes-51%20passando-brightgreen)
+![Testes](https://img.shields.io/badge/testes-58%20passando-brightgreen)
 ![Licença](https://img.shields.io/badge/licen%C3%A7a-MIT-blue)
 
 ## O que ele faz
@@ -23,6 +23,7 @@ Carregue a planta, adicione a foto 360° de cada cômodo, ligue as portas — e 
 - **Tour público por link (Fase 2)** — publicar/despublicar o imóvel no painel e colar o link `/tour/:slug` no anúncio: página pública sem login, bonita no celular, com dados do imóvel, cômodos e contato da imobiliária (WhatsApp/e-mail). Botões de copiar link e compartilhar no WhatsApp, metadados Open Graph/Twitter e endpoint `/share/:slug` na API para a prévia do link em redes sociais.
 - **Planos e assinatura (Fase 3)** — Essencial (5 imóveis publicados), Profissional (20) e Imobiliária (sem limite), com teste de 14 dias, limite aplicado ao publicar, página de planos no painel e checkout preparado para o Mercado Pago. Sem a chave real do provedor, o checkout roda em modo demonstração honesto: nenhuma cobrança e o plano não muda.
 - **Métricas e leads (Fase 4)** — o tour público registra visita anônima (sessão deduplicada, sem IP), cômodos vistos, clique no WhatsApp, tempo de permanência e origem do clique (`?utm_source=instagram` no link do anúncio). O formulário "Tenho interesse" cai na caixa de leads do painel, com validação de telefone, autorização de contato e status novo/contatado/arquivado; o painel mostra visitas, visitantes únicos, conversão e tempo médio por imóvel.
+- **Relatório por período e planilha de leads (Fase 5, parte 1)**: no painel eu escolho a janela do relatório (7, 30 ou 90 dias, ou o histórico todo) e vejo totais, métricas por imóvel e um gráfico de visitas por dia, com destaque nos dias em que entrou lead. A caixa de leads exporta para CSV pronto para o Excel em português, respeitando o filtro de status e o período escolhido.
 - **Mobile-first** — pensado para o celular: gestos de toque, barra de cômodos, planta em folha deslizante.
 
 ## Como rodar
@@ -100,7 +101,7 @@ Decisões técnicas:
 npm test
 ```
 
-51 testes cobrindo a geometria do panorama (projeção, picking, normalização de ângulos), as operações do tour (remover cômodo limpa hotspots, duplicar remapeia destinos, exportar/importar com validação), a API do painel (login, isolamento por imobiliária, tour público, planos e limite), o fluxo visita → lead da Fase 4 (registro de visita e cômodos, deduplicação, validação do formulário, métricas e caixa de leads isoladas por imobiliária) e a origem/tempo de permanência no front.
+58 testes cobrindo a geometria do panorama (projeção, picking, normalização de ângulos), as operações do tour (remover cômodo limpa hotspots, duplicar remapeia destinos, exportar/importar com validação), a API do painel (login, isolamento por imobiliária, tour público, planos e limite), o fluxo visita → lead da Fase 4 (registro de visita e cômodos, deduplicação, validação do formulário, métricas e caixa de leads isoladas por imobiliária), a origem/tempo de permanência no front e o relatório por período com exportação de leads em CSV (janela em dias de calendário de São Paulo, série diária, escape de planilha e isolamento por imobiliária).
 
 ## Limitações honestas
 
@@ -114,6 +115,7 @@ npm test
 - [x] Link compartilhável do tour (`/tour/:slug` público)
 - [x] Planos com limite de imóveis publicados e checkout preparado (Mercado Pago)
 - [x] Métricas por imóvel e captação de leads no tour público
+- [x] Relatório por período (7/30/90 dias) com gráfico diário e exportação de leads em CSV
 - [ ] Deploy do piloto (Vercel + Render + Neon) e fotos em storage de objetos
 - [ ] Modo de apresentação automática (tour guiado)
 - [ ] Medidas e área por cômodo na planta

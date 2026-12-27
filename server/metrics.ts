@@ -1,4 +1,11 @@
 import type { Lead, PropertyRecord, VisitEvent } from './store.js';
+import {
+  dailySeries,
+  inPeriod,
+  periodStart,
+  type DailyPoint,
+  type MetricsPeriod,
+} from './report.js';
 
 /**
  * Agregação das métricas da Fase 4.
@@ -44,6 +51,12 @@ export interface PropertyMetrics {
 }
 
 export interface MetricsSummary {
+  /** Janela do relatório: 7d, 30d, 90d ou o histórico todo. */
+  period: MetricsPeriod;
+  /** Início da janela em ISO (null no histórico todo). */
+  since: string | null;
+  /** Visitas e leads por dia dentro da janela. */
+  daily: DailyPoint[];
   totals: {
     visits: number;
     uniqueVisitors: number;
@@ -117,9 +130,15 @@ function summarizeProperty(
 
 export function summarizeMetrics(
   properties: PropertyRecord[],
-  events: VisitEvent[],
-  leads: Lead[],
+  allEvents: VisitEvent[],
+  allLeads: Lead[],
+  options: { period?: MetricsPeriod; now?: Date } = {},
 ): MetricsSummary {
+  const period = options.period ?? 'all';
+  const now = options.now ?? new Date();
+  const start = periodStart(period, now);
+  const events = allEvents.filter((e) => inPeriod(e.createdAt, start));
+  const leads = allLeads.filter((l) => inPeriod(l.createdAt, start));
   const perProperty = properties
     .map((p) => summarizeProperty(p, events, leads))
     .sort((a, b) => b.visits - a.visits || a.name.localeCompare(b.name));
@@ -130,6 +149,9 @@ export function summarizeMetrics(
     .map((e) => e.durationSeconds as number);
 
   return {
+    period,
+    since: start ? start.toISOString() : null,
+    daily: dailySeries(events, leads, period, now),
     totals: {
       visits: views.length,
       uniqueVisitors: new Set(views.map((e) => e.sessionId)).size,

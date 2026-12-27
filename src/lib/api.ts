@@ -67,7 +67,12 @@ export interface PropertyMetrics {
   lastVisitAt: string | null;
 }
 
+export type MetricsPeriod = '7d' | '30d' | '90d' | 'all';
+
 export interface MetricsInfo {
+  period: MetricsPeriod;
+  since: string | null;
+  daily: { date: string; visits: number; leads: number }[];
   totals: {
     visits: number;
     uniqueVisitors: number;
@@ -275,8 +280,29 @@ export const api = {
       body: JSON.stringify(lead),
     });
   },
-  getMetrics(token: string): Promise<MetricsInfo> {
-    return request<MetricsInfo>('/metrics', {}, token);
+  getMetrics(token: string, period: MetricsPeriod = 'all'): Promise<MetricsInfo> {
+    return request<MetricsInfo>(`/metrics?period=${period}`, {}, token);
+  },
+  /** Baixa a caixa de leads em CSV, respeitando status e período do painel. */
+  async exportLeadsCsv(
+    token: string,
+    filters: { status?: LeadStatus | 'all'; period?: MetricsPeriod } = {},
+  ): Promise<string> {
+    const params = new URLSearchParams({ period: filters.period ?? 'all' });
+    if (filters.status && filters.status !== 'all') params.set('status', filters.status);
+    let res: Response;
+    try {
+      res = await fetch(`${API_URL}/leads/export.csv?${params}`, {
+        headers: { authorization: `Bearer ${token}` },
+      });
+    } catch {
+      throw new Error('Não foi possível falar com a API. Ela está rodando?');
+    }
+    if (!res.ok) {
+      const body = (await res.json().catch(() => null)) as { error?: string } | null;
+      throw new Error(body?.error ?? `Erro ${res.status} na API.`);
+    }
+    return res.text();
   },
   async listLeads(token: string): Promise<LeadInfo[]> {
     const { leads } = await request<{ leads: LeadInfo[] }>('/leads', {}, token);

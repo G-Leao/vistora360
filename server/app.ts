@@ -5,6 +5,7 @@ import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import type { Agency, Lead, PropertyRecord, Store } from './store.js';
 import { summarizeMetrics } from './metrics.js';
+import { inPeriod, leadsToCsv, parseMetricsPeriod, periodStart } from './report.js';
 import { PLANS, planById, subscriptionAllowsPublishing, type PlanId } from './plans.js';
 import { DemoBillingProvider, type BillingProvider } from './billing.js';
 
@@ -643,17 +644,22 @@ export function createApp(store: Store, jwtSecret: string, options: AppOptions =
     });
   });
 
+  // Relatório por período: ?period=7d|30d|90d|all (sem parâmetro, tudo).
   app.get('/api/v1/metrics', requireAuth, async (req: AuthedRequest, res) => {
+    const period = parseMetricsPeriod(req.query.period);
+    if (!period) return res.status(400).json({ error: 'Período inválido. Use 7d, 30d, 90d ou all.' });
     const agencyId = req.auth!.agencyId;
     const [properties, events, leads] = await Promise.all([
       store.listProperties(agencyId),
       store.listVisitEvents(agencyId),
       store.listLeads(agencyId),
     ]);
-    return res.json(summarizeMetrics(properties, events, leads));
+    return res.json(summarizeMetrics(properties, events, leads, { period }));
   });
 
   app.get('/api/v1/properties/:id/metrics', requireAuth, async (req: AuthedRequest, res) => {
+    const period = parseMetricsPeriod(req.query.period);
+    if (!period) return res.status(400).json({ error: 'Período inválido. Use 7d, 30d, 90d ou all.' });
     const agencyId = req.auth!.agencyId;
     const property = await store.getProperty(agencyId, String(req.params.id));
     if (!property) return res.status(404).json({ error: 'Imóvel não encontrado.' });
@@ -661,8 +667,35 @@ export function createApp(store: Store, jwtSecret: string, options: AppOptions =
       store.listVisitEvents(agencyId),
       store.listLeads(agencyId),
     ]);
-    const summary = summarizeMetrics([property], events, leads);
-    return res.json({ metrics: summary.properties[0] });
+    const summary = summarizeMetrics([property], events, leads, { period });
+    return res.json({ period, since: summary.since, daily: summary.daily, metrics: summary.properties[0] });
+  });
+
+  // Exportação da caixa de leads para planilha, com os mesmos filtros do
+  // painel: ?status=new|contacted|archived e ?period=7d|30d|90d|all.
+  app.get('/api/v1/leads/export.csv', requireAuth, async (req: AuthedRequest, res) => {
+    const period = parseMetricsPeriod(req.query.period);
+    if (!period) return res.status(400).json({ error: 'Período inválido. Use 7d, 30d, 90d ou all.' });
+    const status = req.query.status;
+    if (status !== undefined && !['new', 'contacted', 'archived'].includes(String(status))) {
+      return res.status(400).json({ error: 'Status inválido.' });
+    }
+    const agencyId = req.auth!.agencyId;
+    const [leads, properties] = await Promise.all([
+      store.listLeads(agencyId),
+      store.listProperties(agencyId),
+    ]);
+    const start = periodStart(period, new Date());
+    const selected = leads.filter(
+      (lead) =>
+        (status === undefined || lead.status === status) && inPeriod(lead.createdAt, start),
+    );
+    const nameById = new Map(properties.map((property) => [property.id, property.name]));
+    const stamp = new Date().toISOString().slice(0, 10);
+    res
+      .type('text/csv; charset=utf-8')
+      .set('Content-Disposition', `attachment; filename="vistora360-leads-${stamp}.csv"`)
+      .send(leadsToCsv(selected, nameById));
   });
 
   app.get('/api/v1/leads', requireAuth, async (req: AuthedRequest, res) => {

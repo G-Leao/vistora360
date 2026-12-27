@@ -32,7 +32,7 @@ saírem do JSON).
   deploy (front na Vercel — `vercel.json` com rewrite de SPA já incluído —,
   API no Render, banco no Neon).
 
-## Fase 3 — Planos e assinatura (esta entrega)
+## Fase 3 — Planos e assinatura (entregue)
 
 - Planos Essencial (5 imóveis publicados, R$ 49,90/mês), Profissional
   (20, R$ 119,90/mês) e Imobiliária (sem limite, R$ 249,90/mês). Conta nova
@@ -47,11 +47,22 @@ saírem do JSON).
 - Fica para depois: equipe (convites e papéis dono/corretor/editor) e
   ativar a chave real do Mercado Pago no piloto.
 
-## Fase 4 — Métricas e captação
+## Fase 4 — Métricas e captação (esta entrega)
 
-- Visitas por imóvel/cômodo, tempo de permanência, origem do clique.
-- Botão de WhatsApp do corretor dentro do tour e formulário de interesse
-  (lead) caindo no painel da imobiliária.
+- Eventos anônimos de visita por imóvel (`visit_events`): abertura do tour
+  (sessão deduplicada em 30 min, sem IP nem dado pessoal), entrada em cada
+  cômodo, clique no WhatsApp e tempo de permanência. Origem do clique pelo
+  `utm_source` do anúncio ou pelo domínio de referência.
+- Formulário de interesse no tour público (nome, telefone com DDD, e-mail e
+  mensagem opcionais, autorização de contato) caindo na caixa de leads do
+  painel, com validação, isca anti-spam e deduplicação por telefone em 24h.
+  Botão de WhatsApp do corretor no tour, também medido.
+- Painel com métricas por imóvel (visitas, visitantes únicos, cômodos mais
+  vistos, cliques no WhatsApp, leads, conversão, tempo médio e origens) e
+  caixa de leads com filtro por status (novo/contatado/arquivado) e chamada
+  direta no WhatsApp do interessado.
+- Fica para depois: aviso de lead novo por e-mail/WhatsApp para a
+  imobiliária e relatório por período (7/30 dias).
 
 ## Fase 5 — Escala e polimento
 

@@ -37,6 +37,41 @@ export interface PropertyRecord {
   updatedAt: string;
 }
 
+export type VisitEventType = 'view' | 'room' | 'whatsapp_click' | 'duration';
+
+/** Evento anônimo de visita ao tour público (sem IP nem dado pessoal). */
+export interface VisitEvent {
+  id: string;
+  agencyId: string;
+  propertyId: string;
+  type: VisitEventType;
+  /** Id aleatório gerado no navegador do visitante, por aba/sessão. */
+  sessionId: string;
+  roomId: string | null;
+  roomName: string | null;
+  /** Origem do clique: utm_source, domínio de referência ou 'direto'. */
+  source: string;
+  durationSeconds: number | null;
+  createdAt: string;
+}
+
+export type LeadStatus = 'new' | 'contacted' | 'archived';
+
+/** Interesse enviado pelo formulário do tour público. */
+export interface Lead {
+  id: string;
+  agencyId: string;
+  propertyId: string;
+  name: string;
+  phone: string;
+  email: string | null;
+  message: string | null;
+  source: string;
+  status: LeadStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface Store {
   createAgency(name: string, contactEmail?: string | null): Promise<Agency>;
   updateAgency(
@@ -66,6 +101,17 @@ export interface Store {
   /** Slug é global: a página pública é /tour/:slug, sem a imobiliária no caminho. */
   slugTaken(slug: string, exceptId?: string): Promise<boolean>;
   getPublishedBySlug(slug: string): Promise<PropertyRecord | null>;
+  createVisitEvent(
+    input: Omit<VisitEvent, 'id' | 'createdAt'>,
+  ): Promise<VisitEvent>;
+  /** Eventos da imobiliária, do mais antigo ao mais recente. */
+  listVisitEvents(agencyId: string): Promise<VisitEvent[]>;
+  createLead(
+    input: Omit<Lead, 'id' | 'createdAt' | 'updatedAt' | 'status'> & { status?: LeadStatus },
+  ): Promise<Lead>;
+  /** Leads da imobiliária, do mais recente ao mais antigo. */
+  listLeads(agencyId: string): Promise<Lead[]>;
+  updateLeadStatus(agencyId: string, id: string, status: LeadStatus): Promise<Lead | null>;
 }
 
 const now = () => new Date().toISOString();
@@ -74,6 +120,8 @@ export class MemoryStore implements Store {
   agencies = new Map<string, Agency>();
   users = new Map<string, User>();
   properties = new Map<string, PropertyRecord>();
+  visitEvents: VisitEvent[] = [];
+  leads = new Map<string, Lead>();
 
   async createAgency(name: string, contactEmail: string | null = null) {
     const agency: Agency = {
@@ -158,6 +206,10 @@ export class MemoryStore implements Store {
   }
   async deleteProperty(agencyId: string, id: string) {
     if (!(await this.getProperty(agencyId, id))) return false;
+    this.visitEvents = this.visitEvents.filter((e) => e.propertyId !== id);
+    for (const lead of [...this.leads.values()]) {
+      if (lead.propertyId === id) this.leads.delete(lead.id);
+    }
     return this.properties.delete(id);
   }
   async slugTaken(slug: string, exceptId?: string) {
@@ -169,6 +221,40 @@ export class MemoryStore implements Store {
         (p) => p.slug === slug && p.status === 'published',
       ) ?? null
     );
+  }
+  async createVisitEvent(input: Omit<VisitEvent, 'id' | 'createdAt'>) {
+    const event: VisitEvent = { ...input, id: randomUUID(), createdAt: now() };
+    this.visitEvents.push(event);
+    return event;
+  }
+  async listVisitEvents(agencyId: string) {
+    return this.visitEvents.filter((e) => e.agencyId === agencyId);
+  }
+  async createLead(
+    input: Omit<Lead, 'id' | 'createdAt' | 'updatedAt' | 'status'> & { status?: LeadStatus },
+  ) {
+    const ts = now();
+    const lead: Lead = {
+      ...input,
+      status: input.status ?? 'new',
+      id: randomUUID(),
+      createdAt: ts,
+      updatedAt: ts,
+    };
+    this.leads.set(lead.id, lead);
+    return lead;
+  }
+  async listLeads(agencyId: string) {
+    return [...this.leads.values()]
+      .filter((l) => l.agencyId === agencyId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+  async updateLeadStatus(agencyId: string, id: string, status: LeadStatus) {
+    const current = this.leads.get(id);
+    if (!current || current.agencyId !== agencyId) return null;
+    const updated = { ...current, status, updatedAt: now() };
+    this.leads.set(id, updated);
+    return updated;
   }
 }
 
@@ -201,6 +287,34 @@ DO $$ BEGIN
 EXCEPTION WHEN unique_violation THEN
   RAISE NOTICE 'slugs duplicados entre imobiliarias: indice global nao criado';
 END $$;
+CREATE TABLE IF NOT EXISTS visit_events (
+  id UUID PRIMARY KEY,
+  agency_id UUID NOT NULL REFERENCES agencies(id) ON DELETE CASCADE,
+  property_id UUID NOT NULL REFERENCES properties(id) ON DELETE CASCADE,
+  type TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  room_id TEXT,
+  room_name TEXT,
+  source TEXT NOT NULL DEFAULT 'direto',
+  duration_seconds INTEGER,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS visit_events_agency_idx ON visit_events (agency_id, created_at);
+CREATE INDEX IF NOT EXISTS visit_events_property_idx ON visit_events (property_id, type, created_at);
+CREATE TABLE IF NOT EXISTS leads (
+  id UUID PRIMARY KEY,
+  agency_id UUID NOT NULL REFERENCES agencies(id) ON DELETE CASCADE,
+  property_id UUID NOT NULL REFERENCES properties(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  phone TEXT NOT NULL,
+  email TEXT,
+  message TEXT,
+  source TEXT NOT NULL DEFAULT 'direto',
+  status TEXT NOT NULL DEFAULT 'new',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS leads_agency_idx ON leads (agency_id, created_at DESC);
 `;
 
 type Row = Record<string, unknown>;
@@ -229,6 +343,34 @@ const propertyOf = (r: Row): PropertyRecord => ({
   slug: String(r.slug),
   tour: r.tour,
   publishedAt: r.published_at ? new Date(r.published_at as string).toISOString() : null,
+  createdAt: new Date(r.created_at as string).toISOString(),
+  updatedAt: new Date(r.updated_at as string).toISOString(),
+});
+
+const visitEventOf = (r: Row): VisitEvent => ({
+  id: String(r.id),
+  agencyId: String(r.agency_id),
+  propertyId: String(r.property_id),
+  type: r.type as VisitEventType,
+  sessionId: String(r.session_id),
+  roomId: (r.room_id as string | null) ?? null,
+  roomName: (r.room_name as string | null) ?? null,
+  source: String(r.source ?? 'direto'),
+  durationSeconds: r.duration_seconds === null || r.duration_seconds === undefined
+    ? null
+    : Number(r.duration_seconds),
+  createdAt: new Date(r.created_at as string).toISOString(),
+});
+const leadOf = (r: Row): Lead => ({
+  id: String(r.id),
+  agencyId: String(r.agency_id),
+  propertyId: String(r.property_id),
+  name: String(r.name),
+  phone: String(r.phone),
+  email: (r.email as string | null) ?? null,
+  message: (r.message as string | null) ?? null,
+  source: String(r.source ?? 'direto'),
+  status: r.status as LeadStatus,
   createdAt: new Date(r.created_at as string).toISOString(),
   updatedAt: new Date(r.updated_at as string).toISOString(),
 });
@@ -374,5 +516,65 @@ export class PgStore implements Store {
       [slug],
     );
     return rows[0] ? propertyOf(rows[0]) : null;
+  }
+  async createVisitEvent(input: Omit<VisitEvent, 'id' | 'createdAt'>) {
+    const { rows } = await this.q(
+      `INSERT INTO visit_events
+         (id, agency_id, property_id, type, session_id, room_id, room_name, source, duration_seconds)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+      [
+        randomUUID(),
+        input.agencyId,
+        input.propertyId,
+        input.type,
+        input.sessionId,
+        input.roomId,
+        input.roomName,
+        input.source,
+        input.durationSeconds,
+      ],
+    );
+    return visitEventOf(rows[0]);
+  }
+  async listVisitEvents(agencyId: string) {
+    const { rows } = await this.q(
+      'SELECT * FROM visit_events WHERE agency_id = $1 ORDER BY created_at ASC',
+      [agencyId],
+    );
+    return rows.map(visitEventOf);
+  }
+  async createLead(
+    input: Omit<Lead, 'id' | 'createdAt' | 'updatedAt' | 'status'> & { status?: LeadStatus },
+  ) {
+    const { rows } = await this.q(
+      `INSERT INTO leads (id, agency_id, property_id, name, phone, email, message, source, status)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+      [
+        randomUUID(),
+        input.agencyId,
+        input.propertyId,
+        input.name,
+        input.phone,
+        input.email,
+        input.message,
+        input.source,
+        input.status ?? 'new',
+      ],
+    );
+    return leadOf(rows[0]);
+  }
+  async listLeads(agencyId: string) {
+    const { rows } = await this.q(
+      'SELECT * FROM leads WHERE agency_id = $1 ORDER BY created_at DESC',
+      [agencyId],
+    );
+    return rows.map(leadOf);
+  }
+  async updateLeadStatus(agencyId: string, id: string, status: LeadStatus) {
+    const { rows } = await this.q(
+      'UPDATE leads SET status=$3, updated_at=now() WHERE agency_id=$1 AND id=$2 RETURNING *',
+      [agencyId, id, status],
+    );
+    return rows[0] ? leadOf(rows[0]) : null;
   }
 }

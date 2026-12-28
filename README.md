@@ -2,7 +2,7 @@
 
 **Visitas virtuais 360° a partir da planta baixa do imóvel.**
 
-Carregue a planta, adicione a foto 360° de cada cômodo, ligue as portas — e qualquer pessoa pode andar pela casa pelo celular, tocando nos marcadores da planta ou nas passagens dentro das fotos. Sem instalar nada: no modo local os tours ficam salvos no aparelho e podem ser exportados em um arquivo; no painel da imobiliária, cada imóvel fica salvo na conta da empresa.
+Carregue a planta, adicione a foto 360° de cada cômodo, ligue as portas, e qualquer pessoa pode andar pela casa pelo celular, tocando nos marcadores da planta ou nas passagens dentro das fotos. Sem instalar nada: no modo local os tours ficam salvos no aparelho e podem ser exportados em um arquivo; no painel da imobiliária, cada imóvel fica salvo na conta da empresa.
 
 ![React](https://img.shields.io/badge/React-19-61dafb?logo=react&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5-3178c6?logo=typescript&logoColor=white)
@@ -12,19 +12,19 @@ Carregue a planta, adicione a foto 360° de cada cômodo, ligue as portas — e 
 
 ## O que ele faz
 
-- **Tour 360° de verdade** — visualizador panorâmico em WebGL (shader próprio, sem biblioteca de panorama): arraste para olhar ao redor, pinça ou roda do mouse para zoom, rotação automática e tela cheia.
-- **Planta baixa interativa** — envie a imagem da planta ou use a planta desenhada; cada cômodo é um marcador clicável e o minimapa mostra onde você está, com cone de visão que gira conforme você olha.
-- **Portas dentro da foto** — hotspots posicionados no panorama levam de um cômodo ao outro com transição suave, como andar pela casa.
-- **Editor completo** — upload de planta e fotos, arrastar marcadores sobre a planta, criar/excluir cômodos, criar portas tocando no ponto da passagem, definir a vista inicial de cada cômodo.
-- **Casa de demonstração** — o Apartamento Aurora vem pronto (4 cômodos) para testar na hora.
-- **Persistência local** — tours salvos no navegador (localStorage), com fotos reduzidas automaticamente para caber no armazenamento.
-- **Exportar / importar** — o tour inteiro vira um arquivo `.vistora360.json` que pode ser enviado e aberto em outro aparelho.
-- **Painel da imobiliária (Fase 1)** — cadastro da empresa, login e CRUD de imóveis na API (Node + Express + PostgreSQL), com o editor 360° sincronizando na conta. Plano completo em [docs/PLANO.md](docs/PLANO.md).
-- **Tour público por link (Fase 2)** — publicar/despublicar o imóvel no painel e colar o link `/tour/:slug` no anúncio: página pública sem login, bonita no celular, com dados do imóvel, cômodos e contato da imobiliária (WhatsApp/e-mail). Botões de copiar link e compartilhar no WhatsApp, metadados Open Graph/Twitter e endpoint `/share/:slug` na API para a prévia do link em redes sociais.
-- **Planos e assinatura (Fase 3)** — Essencial (5 imóveis publicados), Profissional (20) e Imobiliária (sem limite), com teste de 14 dias, limite aplicado ao publicar, página de planos no painel e checkout preparado para o Mercado Pago. Sem a chave real do provedor, o checkout roda em modo demonstração honesto: nenhuma cobrança e o plano não muda.
-- **Métricas e leads (Fase 4)** — o tour público registra visita anônima (sessão deduplicada, sem IP), cômodos vistos, clique no WhatsApp, tempo de permanência e origem do clique (`?utm_source=instagram` no link do anúncio). O formulário "Tenho interesse" cai na caixa de leads do painel, com validação de telefone, autorização de contato e status novo/contatado/arquivado; o painel mostra visitas, visitantes únicos, conversão e tempo médio por imóvel.
+- **Tour 360° de verdade**: visualizador panorâmico em WebGL (shader próprio, sem biblioteca de panorama): arraste para olhar ao redor, pinça ou roda do mouse para zoom, rotação automática e tela cheia.
+- **Planta baixa interativa**: envie a imagem da planta ou use a planta desenhada; cada cômodo é um marcador clicável e o minimapa mostra onde você está, com cone de visão que gira conforme você olha.
+- **Portas dentro da foto**: hotspots posicionados no panorama levam de um cômodo ao outro com transição suave, como andar pela casa.
+- **Editor completo**: upload de planta e fotos, arrastar marcadores sobre a planta, criar/excluir cômodos, criar portas tocando no ponto da passagem, definir a vista inicial de cada cômodo.
+- **Casa de demonstração**: o Apartamento Aurora vem pronto (4 cômodos) para testar na hora.
+- **Persistência local**: tours salvos no navegador (localStorage), com fotos reduzidas automaticamente para caber no armazenamento.
+- **Exportar / importar**: o tour inteiro vira um arquivo `.vistora360.json` que pode ser enviado e aberto em outro aparelho.
+- **Painel da imobiliária (Fase 1)**: cadastro da empresa, login e CRUD de imóveis na API (Node + Express + PostgreSQL), com o editor 360° sincronizando na conta. Plano completo em [docs/PLANO.md](docs/PLANO.md).
+- **Tour público por link (Fase 2)**: publicar/despublicar o imóvel no painel e colar o link `/tour/:slug` no anúncio: página pública sem login, bonita no celular, com dados do imóvel, cômodos e contato da imobiliária (WhatsApp/e-mail). Botões de copiar link e compartilhar no WhatsApp, metadados Open Graph/Twitter e endpoint `/share/:slug` na API para a prévia do link em redes sociais.
+- **Planos e assinatura (Fase 3)**: Essencial (5 imóveis publicados), Profissional (20) e Imobiliária (sem limite), com teste de 14 dias, limite aplicado ao publicar, página de planos no painel e checkout preparado para o Mercado Pago. Sem a chave real do provedor, o checkout roda em modo demonstração honesto: nenhuma cobrança e o plano não muda.
+- **Métricas e leads (Fase 4)**: o tour público registra visita anônima (sessão deduplicada, sem IP), cômodos vistos, clique no WhatsApp, tempo de permanência e origem do clique (`?utm_source=instagram` no link do anúncio). O formulário "Tenho interesse" cai na caixa de leads do painel, com validação de telefone, autorização de contato e status novo/contatado/arquivado; o painel mostra visitas, visitantes únicos, conversão e tempo médio por imóvel.
 - **Relatório por período e planilha de leads (Fase 5, parte 1)**: no painel eu escolho a janela do relatório (7, 30 ou 90 dias, ou o histórico todo) e vejo totais, métricas por imóvel e um gráfico de visitas por dia, com destaque nos dias em que entrou lead. A caixa de leads exporta para CSV pronto para o Excel em português, respeitando o filtro de status e o período escolhido.
-- **Mobile-first** — pensado para o celular: gestos de toque, barra de cômodos, planta em folha deslizante.
+- **Mobile-first**: pensado para o celular: gestos de toque, barra de cômodos, planta em folha deslizante.
 
 ## Como rodar
 
@@ -63,7 +63,7 @@ Sem `DATABASE_URL`, a API roda em memória (some ao reiniciar) e já sobe com o 
 ## Como criar um tour
 
 1. **Novo imóvel** na tela inicial.
-2. Envie a **planta baixa** (imagem) — ou use a planta desenhada.
+2. Envie a **planta baixa** (imagem), ou use a planta desenhada.
 3. **Novo cômodo** e envie a foto 360° dele (foto panorâmica equiretangular, a que o celular faz no modo panorama 360 ou uma câmera 360°).
 4. Arraste o marcador do cômodo até o lugar certo da planta.
 5. Repita para os outros cômodos e crie as **portas**: escolha o destino e toque no ponto da foto onde fica a passagem.
@@ -91,9 +91,10 @@ src/
 
 Decisões técnicas:
 
-- **WebGL próprio em vez de biblioteca de panorama** — um fragment shader mapeia cada pixel para a foto equiretangular; a mesma matemática em `lib/math.ts` projeta os hotspots e converte toques de volta para yaw/pitch, com testes cobrindo o round-trip.
-- **Sem backend** — o tour é um documento JSON; fotos enviadas viram data URLs reduzidas. Isso mantém o custo zero e o compartilhamento simples (um arquivo), ao preço do limite de armazenamento do navegador.
-- **Estado simples** — `useState` no `App` com operações puras em `lib/tour.ts`; nada de store global para um app deste tamanho.
+- **WebGL próprio em vez de biblioteca de panorama**: um fragment shader mapeia cada pixel para a foto equiretangular; a mesma matemática em `lib/math.ts` projeta os hotspots e converte toques de volta para yaw/pitch, com testes cobrindo o round-trip.
+- **Modo local sem backend, painel com API**: no modo local o tour é um documento JSON e as fotos enviadas viram data URLs reduzidas, com custo zero e compartilhamento em um arquivo. No painel da imobiliária, a API em `server/` guarda contas, imóveis, métricas e leads, com PostgreSQL quando `DATABASE_URL` está configurada.
+
+- **Estado simples**: `useState` no `App` com operações puras em `lib/tour.ts`; nada de store global para um app deste tamanho.
 
 ## Testes
 
@@ -106,9 +107,9 @@ npm test
 ## Limitações honestas
 
 - Fotos comuns (não 360°) funcionam, mas a navegação fica limitada ao enquadramento da foto.
-- O armazenamento local do navegador tem limite (geralmente 5–10 MB); tours com muitas fotos grandes devem ser exportados.
+- O armazenamento local do navegador tem limite (geralmente 5 a 10 MB); tours com muitas fotos grandes devem ser exportados.
 - O link público depende da API no ar (front + API + banco); o deploy do piloto ainda não foi feito.
-- As fotos do tour viajam dentro do JSON (data URL); mover para storage de objetos (Supabase Storage) ficou para o piloto — com foto em data URL, a prévia social não tem `og:image`.
+- As fotos do tour viajam dentro do JSON (data URL); mover para storage de objetos (Supabase Storage) ficou para o piloto, com foto em data URL, a prévia social não tem `og:image`.
 
 ## Roadmap
 

@@ -51,6 +51,8 @@ function lead(id: string, createdAt: string, patch: Partial<Lead> = {}): Lead {
     message: 'Quero visitar no sábado.',
     source: 'instagram',
     status: 'new',
+    consentAt: null,
+    consentVersion: null,
     createdAt,
     updatedAt: createdAt,
     ...patch,

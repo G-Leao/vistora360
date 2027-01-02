@@ -7,7 +7,7 @@ Carregue a planta, adicione a foto 360° de cada cômodo, ligue as portas, e qua
 ![React](https://img.shields.io/badge/React-19-61dafb?logo=react&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5-3178c6?logo=typescript&logoColor=white)
 ![Vite](https://img.shields.io/badge/Vite-6-646cff?logo=vite&logoColor=white)
-![Testes](https://img.shields.io/badge/testes-58%20passando-brightgreen)
+![Testes](https://img.shields.io/badge/testes-70%20passando-brightgreen)
 ![Licença](https://img.shields.io/badge/licen%C3%A7a-MIT-blue)
 
 ## O que ele faz
@@ -102,7 +102,15 @@ Decisões técnicas:
 npm test
 ```
 
-58 testes cobrindo a geometria do panorama (projeção, picking, normalização de ângulos), as operações do tour (remover cômodo limpa hotspots, duplicar remapeia destinos, exportar/importar com validação), a API do painel (login, isolamento por imobiliária, tour público, planos e limite), o fluxo visita → lead da Fase 4 (registro de visita e cômodos, deduplicação, validação do formulário, métricas e caixa de leads isoladas por imobiliária), a origem/tempo de permanência no front e o relatório por período com exportação de leads em CSV (janela em dias de calendário de São Paulo, série diária, escape de planilha e isolamento por imobiliária).
+70 testes cobrindo a geometria do panorama (projeção, picking, normalização de ângulos), as operações do tour (remover cômodo limpa hotspots, duplicar remapeia destinos, exportar/importar com validação), a API do painel (login, isolamento por imobiliária, tour público, planos e limite), o fluxo visita → lead da Fase 4 (registro de visita e cômodos, deduplicação, validação do formulário, métricas e caixa de leads isoladas por imobiliária), a origem/tempo de permanência no front e o relatório por período com exportação de leads em CSV (janela em dias de calendário de São Paulo, série diária, escape de planilha e isolamento por imobiliária).
+
+## Segurança e privacidade
+
+- Senha com hash bcrypt, token assinado com expiração e conferência do usuário no banco a cada requisição, isolamento de dados por imobiliária e limite de tentativas em login, cadastro, leads e webhook.
+- CORS restrito ao front conhecido, cabeçalhos de segurança e CSP no front e na API, validação estrita do tour (imagem só raster em data URL, HTTPS ou demonstração interna) e corpo pequeno fora das rotas de foto.
+- Com banco real ou produção, a API não sobe sem `JWT_SECRET` forte; a conta demo existe só em desenvolvimento local. Segredo nunca usa prefixo `VITE_`.
+- Métrica de visita anônima, sem IP e sem cookie de rastreio, apagada após 180 dias; lead só com autorização registrada, apagado após 24 meses. Painel exporta os dados da conta e exclui lead, imóvel e conta. Páginas públicas em `/privacidade` e `/termos`; operação e incidente em [docs/OPERACAO.md](docs/OPERACAO.md) e [SECURITY.md](SECURITY.md).
+- Cancelamento com assinatura real cancela a recorrência no Mercado Pago antes de marcar local; webhook confere valor e moeda no provedor e replay não estende o período.
 
 ## Limitações honestas
 

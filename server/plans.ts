@@ -96,8 +96,9 @@ export function trialSubscription(now = new Date()): Subscription {
 
 /** Assinatura vigente permite publicar (respeitado o limite do plano). */
 export function subscriptionAllowsPublishing(sub: Subscription, now = new Date()): boolean {
-  if (sub.status === 'active') return true;
-  if (sub.status === 'trial') {
+  if (sub.status === 'active' || sub.status === 'trial') {
+    // Período vencido não publica, mesmo com status ainda não atualizado
+    // pelo webhook. Sem data de fim (conta demo local), vale o status.
     return !sub.currentPeriodEnd || new Date(sub.currentPeriodEnd) > now;
   }
   return false;

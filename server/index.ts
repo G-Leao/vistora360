@@ -4,6 +4,18 @@ import { MemoryStore, PgStore, type Store } from './store.js';
 import { billingProviderFromEnv } from './billing.js';
 
 const port = Number(process.env.PORT ?? 3333);
+const production = process.env.NODE_ENV === 'production';
+// Com banco real ou em produção, segredo fraco/ausente derruba a subida:
+// token forjado com segredo conhecido daria acesso a qualquer conta.
+if (
+  (production || process.env.DATABASE_URL) &&
+  (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32)
+) {
+  console.error(
+    '[vistora360] JWT_SECRET ausente ou curto demais (mínimo 32 caracteres). Defina no painel do servidor.',
+  );
+  process.exit(1);
+}
 const jwtSecret = process.env.JWT_SECRET ?? 'vistora360-dev-secret-change-me';
 if (!process.env.JWT_SECRET) {
   console.warn('[vistora360] JWT_SECRET não definido: usando segredo de desenvolvimento.');
@@ -16,7 +28,8 @@ if (process.env.DATABASE_URL) {
 } else {
   store = new MemoryStore();
   console.log('[vistora360] persistência: memória (defina DATABASE_URL para PostgreSQL)');
-  if (process.env.SEED_DEMO !== '0') {
+  // Conta demo com senha conhecida só fora de produção e sem banco real.
+  if (!production && process.env.SEED_DEMO !== '0') {
     const agency = await store.createAgency('Imobiliária Demo', 'demo@vistora360.dev');
     await store.createUser({
       agencyId: agency.id,
@@ -73,6 +86,33 @@ if (process.env.DATABASE_URL) {
   }
 }
 
-createApp(store, jwtSecret, { publicWebUrl: process.env.PUBLIC_WEB_URL, billing: billingProviderFromEnv() }).listen(port, () => {
+// Retenção: métricas anônimas por 180 dias; leads por 24 meses.
+// Roda na subida e uma vez por dia, sem apagar nada fora desses prazos.
+async function purgeExpired() {
+  const now = Date.now();
+  const result = await store
+    .purgeExpired({
+      eventsBefore: new Date(now - 180 * 24 * 60 * 60 * 1000),
+      leadsBefore: new Date(now - 730 * 24 * 60 * 60 * 1000),
+    })
+    .catch(() => null);
+  if (result && (result.events > 0 || result.leads > 0)) {
+    console.log(
+      `[vistora360] retenção: ${result.events} evento(s) e ${result.leads} lead(s) vencidos apagados`,
+    );
+  }
+}
+void purgeExpired();
+setInterval(() => void purgeExpired(), 24 * 60 * 60 * 1000).unref();
+
+createApp(store, jwtSecret, {
+  publicWebUrl: process.env.PUBLIC_WEB_URL,
+  billing: billingProviderFromEnv(),
+  corsOrigins: (process.env.CORS_ORIGINS ?? '')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean),
+  trustProxy: process.env.TRUST_PROXY === '1',
+}).listen(port, () => {
   console.log(`[vistora360] API em http://localhost:${port}/api/v1`);
 });

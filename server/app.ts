@@ -8,27 +8,66 @@ import { summarizeMetrics } from './metrics.js';
 import { inPeriod, leadsToCsv, parseMetricsPeriod, periodStart } from './report.js';
 import { PLANS, planById, subscriptionAllowsPublishing, type PlanId } from './plans.js';
 import { DemoBillingProvider, type BillingProvider } from './billing.js';
+import { isMercadoPagoCheckoutUrl, rateLimit, securityHeaders } from './security.js';
 
-const tourSchema = z
-  .object({
-    id: z.string().min(1),
-    name: z.string().min(1).max(160),
-    description: z.string().max(500).optional(),
-    rooms: z.array(z.object({ id: z.string(), name: z.string() }).passthrough()).max(60),
-  })
-  .passthrough();
+// Imagem de tour: foto enviada (data URL raster), imagem HTTPS ou arquivo
+// interno de demonstração. Nada de javascript:, data:text/html ou SVG
+// enviado por usuário, que poderiam virar script na página pública.
+const imageSchema = z
+  .string()
+  .max(8_000_000)
+  .refine(
+    (value) =>
+      value === '' ||
+      /^data:image\/(jpeg|png|webp|gif);base64,[a-zA-Z0-9+/=\s]+$/.test(value) ||
+      /^https:\/\/[^\s"'<>]+$/.test(value) ||
+      /^\/demo\/[a-z0-9-]+\.svg$/.test(value),
+    'Imagem inválida.',
+  );
+
+const hotspotSchema = z.object({
+  id: z.string().min(1).max(80),
+  targetRoomId: z.string().min(1).max(80),
+  yaw: z.number().min(-360).max(360),
+  pitch: z.number().min(-90).max(90),
+  label: z.string().max(120).optional(),
+});
+
+const roomSchema = z.object({
+  id: z.string().min(1).max(80),
+  name: z.string().trim().min(1).max(120),
+  description: z.string().max(500).optional(),
+  image: imageSchema,
+  planX: z.number().min(0).max(100),
+  planY: z.number().min(0).max(100),
+  entryYaw: z.number().min(-360).max(360),
+  planAngle: z.number().min(-360).max(360),
+  hotspots: z.array(hotspotSchema).max(40),
+});
+
+const tourSchema = z.object({
+  id: z.string().min(1).max(80),
+  name: z.string().trim().min(1).max(160),
+  description: z.string().max(500).optional(),
+  planImage: imageSchema.optional(),
+  rooms: z.array(roomSchema).max(60),
+  createdAt: z.number().int().nonnegative().optional(),
+  updatedAt: z.number().int().nonnegative().optional(),
+});
 
 const registerSchema = z.object({
-  agencyName: z.string().min(2).max(120),
-  name: z.string().min(2).max(120),
-  email: z.string().email().max(160),
-  password: z.string().min(8).max(72),
+  agencyName: z.string().trim().min(2).max(120),
+  name: z.string().trim().min(2).max(120),
+  email: z.string().trim().email().max(160),
+  password: z.string().min(10).max(72),
 });
 
 const loginSchema = z.object({
-  email: z.string().email(),
-  password: z.string().min(1),
+  email: z.string().trim().email().max(160),
+  password: z.string().min(1).max(72),
 });
+
+const deleteAccountSchema = z.object({ password: z.string().min(1).max(72) });
 
 const propertyInputSchema = z.object({
   tour: tourSchema,
@@ -165,6 +204,8 @@ function publicLead(lead: Lead, property?: PropertyRecord) {
     message: lead.message,
     source: lead.source,
     status: lead.status,
+    consentAt: lead.consentAt,
+    consentVersion: lead.consentVersion,
     createdAt: lead.createdAt,
     updatedAt: lead.updatedAt,
   };
@@ -197,28 +238,144 @@ export interface AppOptions {
   publicWebUrl?: string;
   /** Provedor de pagamento; sem chave real, modo demonstração honesto. */
   billing?: BillingProvider;
+  /** Origens extras liberadas no CORS (além do front público e localhost). */
+  corsOrigins?: string[];
+  /** Confiar no proxy reverso para o IP real (atrás de Render/Vercel). */
+  trustProxy?: boolean;
+  /** Sobrescreve limites por rota (testes usam valores menores). */
+  rateLimits?: Partial<Record<'auth' | 'register' | 'lead' | 'event' | 'webhook' | 'billing', number>>;
 }
+
+/** Versão do texto de autorização de contato aceito no formulário de lead. */
+export const LEAD_CONSENT_VERSION = '2027-01-01';
 
 export function createApp(store: Store, jwtSecret: string, options: AppOptions = {}) {
   const billing = options.billing ?? new DemoBillingProvider();
   const app = express();
-  app.use(cors());
-  app.use(express.json({ limit: '25mb' }));
+  app.disable('x-powered-by');
+  if (options.trustProxy) app.set('trust proxy', 1);
+  app.use(securityHeaders);
+
+  // CORS só para o front conhecido e desenvolvimento local. Requisição sem
+  // Origin (curl, webhook, mesma origem) não precisa de CORS.
+  const allowedOrigins = new Set<string>(options.corsOrigins ?? []);
+  if (options.publicWebUrl) {
+    try {
+      allowedOrigins.add(new URL(options.publicWebUrl).origin);
+    } catch {
+      // URL pública inválida é tratada no checkout; aqui só não libera CORS.
+    }
+  }
+  app.use(
+    cors({
+      origin(origin, callback) {
+        if (
+          !origin ||
+          allowedOrigins.has(origin) ||
+          /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)
+        ) {
+          callback(null, true);
+        } else {
+          callback(null, false);
+        }
+      },
+      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
+      allowedHeaders: ['content-type', 'authorization'],
+      maxAge: 600,
+    }),
+  );
+
+  // Corpo grande só onde foto de tour viaja; o resto fica em 100 KB.
+  const smallJson = express.json({ limit: '100kb' });
+  const tourJson = express.json({ limit: '25mb' });
+  app.use((req, res, next) => {
+    const isTourWrite =
+      (req.method === 'POST' && req.path === '/api/v1/properties') ||
+      (req.method === 'PUT' && /^\/api\/v1\/properties\/[^/]+$/.test(req.path));
+    return (isTourWrite ? tourJson : smallJson)(req, res, next);
+  });
+
+  // Log de acesso sem dado pessoal: método, caminho (sem query), status, tempo.
+  app.use((req, res, next) => {
+    const started = Date.now();
+    res.on('finish', () => {
+      console.log(
+        JSON.stringify({
+          tipo: 'acesso',
+          metodo: req.method,
+          caminho: req.path,
+          status: res.statusCode,
+          ms: Date.now() - started,
+        }),
+      );
+    });
+    next();
+  });
+
+  const limits = options.rateLimits ?? {};
+  const authLimit = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: limits.auth ?? 30,
+    key: (req) =>
+      `${req.ip ?? ''}:${String((req.body as { email?: unknown })?.email ?? '').toLowerCase()}`,
+  });
+  const registerLimit = rateLimit({
+    windowMs: 60 * 60 * 1000,
+    max: limits.register ?? 30,
+  });
+  const leadLimit = rateLimit({
+    windowMs: 60 * 60 * 1000,
+    max: limits.lead ?? 30,
+    key: (req) => `${req.ip ?? ''}:${String(req.params.slug ?? '')}`,
+  });
+  const eventLimit = rateLimit({
+    windowMs: 60 * 60 * 1000,
+    max: limits.event ?? 600,
+    key: (req) => `${req.ip ?? ''}:${String(req.params.slug ?? '')}`,
+  });
+  const webhookLimit = rateLimit({ windowMs: 60 * 60 * 1000, max: limits.webhook ?? 300 });
+  const billingLimit = rateLimit({
+    windowMs: 60 * 60 * 1000,
+    max: limits.billing ?? 60,
+    key: (req) => `${req.ip ?? ''}:${(req as AuthedRequest).auth?.agencyId ?? ''}`,
+  });
 
   const sign = (user: { id: string; agencyId: string }) =>
     jwt.sign({ sub: user.id, agencyId: user.agencyId } satisfies AuthPayload, jwtSecret, {
+      algorithm: 'HS256',
+      issuer: 'vistora360-api',
+      audience: 'vistora360-painel',
       expiresIn: '7d',
     });
 
-  function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
+  // Hash descartável para o login gastar o mesmo tempo com e-mail
+  // inexistente e com senha errada (não vaza quais e-mails têm conta).
+  const dummyHash = bcrypt.hashSync('senha-descartavel-para-tempo-constante', 10);
+
+  async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
     const header = req.headers.authorization ?? '';
     const token = header.startsWith('Bearer ') ? header.slice(7) : '';
+    let payload: AuthPayload;
     try {
-      req.auth = jwt.verify(token, jwtSecret) as AuthPayload;
-      next();
+      payload = jwt.verify(token, jwtSecret, {
+        algorithms: ['HS256'],
+        issuer: 'vistora360-api',
+        audience: 'vistora360-painel',
+      }) as AuthPayload;
+      if (typeof payload.sub !== 'string' || typeof payload.agencyId !== 'string') {
+        throw new Error('payload inválido');
+      }
     } catch {
-      res.status(401).json({ error: 'Sessão expirada. Entre novamente.' });
+      return res.status(401).json({ error: 'Sessão expirada. Entre novamente.' });
     }
+    // Token de usuário excluído ou movido de imobiliária não vale mais:
+    // a agência que manda é a do banco, não a que veio no token.
+    const user = await store.findUserById(payload.sub).catch(() => null);
+    if (!user || user.agencyId !== payload.agencyId) {
+      return res.status(401).json({ error: 'Sessão expirada. Entre novamente.' });
+    }
+    req.auth = { sub: user.id, agencyId: user.agencyId };
+    return next();
   }
 
   /** Limite do plano ao publicar; null = pode publicar. */
@@ -258,11 +415,15 @@ export function createApp(store: Store, jwtSecret: string, options: AppOptions =
     return null;
   }
 
-  app.get('/api/v1/health', (_req, res) => {
-    res.json({ status: 'ok', service: 'vistora360-api' });
+  app.get('/api/v1/health', async (_req, res) => {
+    const database = await store.ping().catch(() => false);
+    if (!database) {
+      return res.status(503).json({ status: 'degraded', service: 'vistora360-api', database: false });
+    }
+    return res.json({ status: 'ok', service: 'vistora360-api', database: true });
   });
 
-  app.post('/api/v1/auth/register', async (req, res) => {
+  app.post('/api/v1/auth/register', registerLimit, async (req, res) => {
     const parsed = registerSchema.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({ error: 'Confira os dados do cadastro.' });
@@ -273,12 +434,19 @@ export function createApp(store: Store, jwtSecret: string, options: AppOptions =
       return res.status(409).json({ error: 'Este e-mail já tem conta. Faça login.' });
     }
     const agency = await store.createAgency(agencyName, email);
-    const user = await store.createUser({
-      agencyId: agency.id,
-      name,
-      email,
-      passwordHash: await bcrypt.hash(password, 10),
-    });
+    let user;
+    try {
+      user = await store.createUser({
+        agencyId: agency.id,
+        name,
+        email,
+        passwordHash: await bcrypt.hash(password, 10),
+      });
+    } catch {
+      // Corrida de cadastro com o mesmo e-mail: desfaz a imobiliária órfã.
+      await store.deleteAgency(agency.id).catch(() => undefined);
+      return res.status(409).json({ error: 'Este e-mail já tem conta. Faça login.' });
+    }
     return res.status(201).json({
       token: sign(user),
       user: { id: user.id, name: user.name, email: user.email },
@@ -286,13 +454,17 @@ export function createApp(store: Store, jwtSecret: string, options: AppOptions =
     });
   });
 
-  app.post('/api/v1/auth/login', async (req, res) => {
+  app.post('/api/v1/auth/login', authLimit, async (req, res) => {
     const parsed = loginSchema.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({ error: 'Confira e-mail e senha.' });
     }
     const user = await store.findUserByEmail(parsed.data.email.toLowerCase());
-    if (!user || !(await bcrypt.compare(parsed.data.password, user.passwordHash))) {
+    const passwordOk = await bcrypt.compare(
+      parsed.data.password,
+      user?.passwordHash ?? dummyHash,
+    );
+    if (!user || !passwordOk) {
       return res.status(401).json({ error: 'E-mail ou senha incorretos.' });
     }
     const agency = await store.findAgencyById(user.agencyId);
@@ -311,6 +483,59 @@ export function createApp(store: Store, jwtSecret: string, options: AppOptions =
       user: { id: user.id, name: user.name, email: user.email },
       agency: agency ? publicAgency(agency) : null,
     });
+  });
+
+  // Portabilidade: tudo que a conta guarda, em JSON, só da própria conta.
+  app.get('/api/v1/auth/export', requireAuth, async (req: AuthedRequest, res) => {
+    const agencyId = req.auth!.agencyId;
+    const [user, agency, properties, leads] = await Promise.all([
+      store.findUserById(req.auth!.sub),
+      store.findAgencyById(agencyId),
+      store.listProperties(agencyId),
+      store.listLeads(agencyId),
+    ]);
+    if (!user || !agency) return res.status(404).json({ error: 'Conta não encontrada.' });
+    res.set(
+      'Content-Disposition',
+      `attachment; filename="vistora360-meus-dados-${new Date().toISOString().slice(0, 10)}.json"`,
+    );
+    return res.json({
+      exportedAt: new Date().toISOString(),
+      user: { id: user.id, name: user.name, email: user.email, createdAt: user.createdAt },
+      agency: { ...publicAgency(agency), createdAt: agency.createdAt },
+      properties: properties.map(publicProperty),
+      leads: leads.map((lead) =>
+        publicLead(lead, properties.find((property) => property.id === lead.propertyId)),
+      ),
+    });
+  });
+
+  // Exclusão da conta: exige a senha e apaga imobiliária, usuários, imóveis,
+  // leads e métricas. Assinatura paga ativa precisa ser cancelada antes,
+  // para a exclusão não esconder uma cobrança recorrente viva.
+  app.delete('/api/v1/auth/account', requireAuth, authLimit, async (req: AuthedRequest, res) => {
+    const parsed = deleteAccountSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: 'Informe a senha para excluir a conta.' });
+    const [user, agency] = await Promise.all([
+      store.findUserById(req.auth!.sub),
+      store.findAgencyById(req.auth!.agencyId),
+    ]);
+    if (!user || !agency) return res.status(404).json({ error: 'Conta não encontrada.' });
+    if (!(await bcrypt.compare(parsed.data.password, user.passwordHash))) {
+      return res.status(401).json({ error: 'Senha incorreta. A conta não foi excluída.' });
+    }
+    if (
+      agency.subscription.providerSubscriptionId &&
+      agency.subscription.status === 'active' &&
+      !agency.subscription.cancelAtPeriodEnd
+    ) {
+      return res.status(409).json({
+        error: 'Cancele a assinatura antes de excluir a conta, para não continuar sendo cobrado.',
+        code: 'SUBSCRIPTION_ACTIVE',
+      });
+    }
+    await store.deleteAgency(agency.id);
+    return res.status(204).send();
   });
 
   app.get('/api/v1/properties', requireAuth, async (req: AuthedRequest, res) => {
@@ -453,13 +678,28 @@ export function createApp(store: Store, jwtSecret: string, options: AppOptions =
     });
   });
 
-  app.post('/api/v1/billing/checkout', requireAuth, async (req: AuthedRequest, res) => {
+  app.post('/api/v1/billing/checkout', requireAuth, billingLimit, async (req: AuthedRequest, res) => {
     const parsed = checkoutSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: 'Plano inválido.' });
     const agency = await store.findAgencyById(req.auth!.agencyId);
     const user = await store.findUserById(req.auth!.sub);
     if (!agency || !user) return res.status(404).json({ error: 'Conta não encontrada.' });
     const plan = planById(parsed.data.planId as PlanId);
+    // Preço, moeda e limite vêm sempre do catálogo do servidor; qualquer
+    // valor enviado pelo navegador é ignorado pelo schema.
+    if (billing.configured) {
+      let publicUrl: URL | null = null;
+      try {
+        publicUrl = new URL(options.publicWebUrl ?? '');
+      } catch {
+        publicUrl = null;
+      }
+      if (!publicUrl || publicUrl.protocol !== 'https:') {
+        return res.status(503).json({
+          error: 'Checkout indisponível: a URL pública HTTPS do site não está configurada.',
+        });
+      }
+    }
     try {
       const result = await billing.createCheckout({
         agencyId: agency.id,
@@ -468,6 +708,9 @@ export function createApp(store: Store, jwtSecret: string, options: AppOptions =
         plan,
         backUrl: `${(options.publicWebUrl ?? '').replace(/\/$/, '')}/?assinatura=retorno`,
       });
+      if (result.checkoutUrl && !isMercadoPagoCheckoutUrl(result.checkoutUrl)) {
+        return res.status(502).json({ error: 'O provedor devolveu um link de checkout inválido.' });
+      }
       // Modo demonstração não muda o plano: nada de cobrança ou upgrade fake.
       return res.json(result);
     } catch (e) {
@@ -477,9 +720,23 @@ export function createApp(store: Store, jwtSecret: string, options: AppOptions =
     }
   });
 
-  app.post('/api/v1/billing/cancel', requireAuth, async (req: AuthedRequest, res) => {
+  app.post('/api/v1/billing/cancel', requireAuth, billingLimit, async (req: AuthedRequest, res) => {
     const agency = await store.findAgencyById(req.auth!.agencyId);
     if (!agency) return res.status(404).json({ error: 'Imobiliária não encontrada.' });
+    // Com assinatura real, cancela primeiro no provedor: só marcar local
+    // manteria a cobrança recorrente viva no cartão.
+    if (billing.configured && agency.subscription.providerSubscriptionId) {
+      try {
+        await billing.cancelSubscription(agency.subscription.providerSubscriptionId);
+      } catch (e) {
+        return res.status(502).json({
+          error:
+            e instanceof Error
+              ? e.message
+              : 'O provedor não confirmou o cancelamento. Nada foi alterado.',
+        });
+      }
+    }
     const updated = await store.updateSubscription(agency.id, {
       ...agency.subscription,
       cancelAtPeriodEnd: true,
@@ -494,8 +751,8 @@ export function createApp(store: Store, jwtSecret: string, options: AppOptions =
 
   // Webhook do Mercado Pago: confirma a assinatura direto no provedor
   // antes de ativar qualquer plano (o corpo do webhook não é confiável).
-  app.post('/api/v1/billing/webhook/mercado-pago', async (req, res) => {
-    const id = String(req.body?.data?.id ?? req.body?.id ?? '');
+  app.post('/api/v1/billing/webhook/mercado-pago', webhookLimit, async (req, res) => {
+    const id = String(req.body?.data?.id ?? req.body?.id ?? '').slice(0, 120);
     if (!billing.configured || !id) {
       return res.json({ received: true, applied: false, mode: billing.configured ? 'real' : 'demo' });
     }
@@ -506,7 +763,26 @@ export function createApp(store: Store, jwtSecret: string, options: AppOptions =
     }
     const agency = await store.findAgencyById(agencyId);
     if (!agency) return res.json({ received: true, applied: false });
-    const periodEnd = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+    // Valor e moeda conferidos contra o catálogo: assinatura adulterada ou
+    // de outro produto não ativa plano.
+    const plan = planById(planId);
+    if (
+      (remote.transactionAmount != null &&
+        Math.round(remote.transactionAmount * 100) !== plan.priceCents) ||
+      (remote.currencyId != null && remote.currencyId !== 'BRL')
+    ) {
+      return res.json({ received: true, applied: false });
+    }
+    // Fim do período vem do provedor. Sem essa data, replay do mesmo webhook
+    // não estende o período de uma assinatura já ativa.
+    const sameSubscription =
+      agency.subscription.providerSubscriptionId === id &&
+      agency.subscription.status === 'active';
+    const periodEnd =
+      remote.nextPaymentDate ??
+      (sameSubscription && agency.subscription.currentPeriodEnd
+        ? agency.subscription.currentPeriodEnd
+        : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString());
     if (remote.status === 'authorized') {
       await store.updateSubscription(agencyId, {
         planId: planId as PlanId,
@@ -551,7 +827,7 @@ export function createApp(store: Store, jwtSecret: string, options: AppOptions =
 
   // Registra visita/clique no tour público. Sem login e sem dado pessoal:
   // só sessão anônima, cômodo, origem e tempo de permanência.
-  app.post('/api/v1/public/tours/:slug/events', async (req, res) => {
+  app.post('/api/v1/public/tours/:slug/events', eventLimit, async (req, res) => {
     const property = await store.getPublishedBySlug(String(req.params.slug));
     if (!property) {
       return res.status(404).json({ error: 'Tour não encontrado ou não publicado.' });
@@ -598,7 +874,7 @@ export function createApp(store: Store, jwtSecret: string, options: AppOptions =
   });
 
   // Formulário de interesse do tour público: cai na caixa de leads do painel.
-  app.post('/api/v1/public/tours/:slug/leads', async (req, res) => {
+  app.post('/api/v1/public/tours/:slug/leads', leadLimit, async (req, res) => {
     const property = await store.getPublishedBySlug(String(req.params.slug));
     if (!property) {
       return res.status(404).json({ error: 'Tour não encontrado ou não publicado.' });
@@ -636,6 +912,8 @@ export function createApp(store: Store, jwtSecret: string, options: AppOptions =
       email: parsed.data.email?.toLowerCase() || null,
       message: parsed.data.message?.trim() || null,
       source: cleanSource(parsed.data.source),
+      consentAt: new Date().toISOString(),
+      consentVersion: LEAD_CONSENT_VERSION,
     });
     return res.status(201).json({
       received: true,
@@ -722,6 +1000,12 @@ export function createApp(store: Store, jwtSecret: string, options: AppOptions =
     return res.json({ lead: publicLead(updated, property ?? undefined) });
   });
 
+  app.delete('/api/v1/leads/:id', requireAuth, async (req: AuthedRequest, res) => {
+    const deleted = await store.deleteLead(req.auth!.agencyId, String(req.params.id));
+    if (!deleted) return res.status(404).json({ error: 'Lead não encontrado.' });
+    return res.status(204).send();
+  });
+
   // Link de compartilhamento com metadados sociais (Open Graph) para
   // WhatsApp/redes: robôs leem as tags; pessoas são redirecionadas ao tour.
   app.get('/share/:slug', async (req, res) => {
@@ -730,7 +1014,7 @@ export function createApp(store: Store, jwtSecret: string, options: AppOptions =
     if (!property) return res.status(404).send('Tour não encontrado ou não publicado.');
     const agency = await store.findAgencyById(property.agencyId);
     const tour = property.tour as { rooms?: { image?: string }[] };
-    const cover = tour.rooms?.find((r) => r.image?.startsWith('http'))?.image;
+    const cover = tour.rooms?.find((r) => r.image?.startsWith('https://'))?.image;
     const webBase = (options.publicWebUrl ?? '').replace(/\/$/, '');
     const tourUrl = `${webBase}/tour/${encodeURIComponent(slug)}`;
     const title = `${property.name} — visita virtual 360°`;
@@ -750,10 +1034,28 @@ ${cover ? `<meta property="og:image" content="${escapeHtml(cover)}">` : ''}
 <meta name="twitter:card" content="${cover ? 'summary_large_image' : 'summary'}">
 <meta http-equiv="refresh" content="0;url=${escapeHtml(tourUrl)}">
 </head><body><p>Abrindo a visita virtual… <a href="${escapeHtml(tourUrl)}">${escapeHtml(property.name)}</a></p>
-<script>location.replace(${JSON.stringify(tourUrl)});</script></body></html>`);
+</body></html>`);
   });
 
   app.use((_req, res) => res.status(404).json({ error: 'Rota não encontrada.' }));
+
+  // Erro nunca vaza pilha nem detalhe interno para o navegador.
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    const status =
+      typeof err === 'object' && err !== null && 'status' in err
+        ? Number((err as { status: unknown }).status)
+        : 500;
+    if (status === 413) {
+      return res.status(413).json({ error: 'Arquivo ou dados grandes demais.' });
+    }
+    if (status === 400) {
+      return res.status(400).json({ error: 'Dados inválidos.' });
+    }
+    console.error(
+      JSON.stringify({ tipo: 'erro', erro: err instanceof Error ? err.name : 'desconhecido' }),
+    );
+    return res.status(500).json({ error: 'Erro interno. Tente novamente em instantes.' });
+  });
 
   return app;
 }

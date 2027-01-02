@@ -355,6 +355,7 @@ describe('webhook confirmado no provedor ativa o plano', () => {
       async fetchSubscription() {
         return { status: 'authorized', externalReference: `${agencyId}:profissional` };
       },
+      async cancelSubscription() {},
     };
     const srv = createApp(store, 'test-secret', { billing: fakeProvider }).listen(0);
     const { port } = srv.address() as AddressInfo;

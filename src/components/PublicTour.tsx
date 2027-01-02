@@ -379,7 +379,11 @@ export default function PublicTour({ slug }: { slug: string }) {
                   />
                   <span>
                     Autorizo a {agency?.name ?? 'imobiliária'} a entrar em contato comigo sobre
-                    este imóvel pelo telefone e e-mail informados.
+                    este imóvel pelo telefone e e-mail informados, conforme a{' '}
+                    <a href="/privacidade" target="_blank" rel="noreferrer">
+                      política de privacidade
+                    </a>
+                    .
                   </span>
                 </label>
                 {leadError && (
@@ -420,7 +424,8 @@ export default function PublicTour({ slug }: { slug: string }) {
       )}
 
       <footer className="library-footer">
-        Tour criado com <a href="/">Vistora360</a> · visitas virtuais a partir da planta baixa
+        Tour criado com <a href="/">Vistora360</a> · <a href="/privacidade">Privacidade</a> ·{' '}
+        <a href="/termos">Termos</a>
       </footer>
     </div>
   );

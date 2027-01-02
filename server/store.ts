@@ -68,6 +68,9 @@ export interface Lead {
   message: string | null;
   source: string;
   status: LeadStatus;
+  /** Quando a pessoa autorizou o contato e qual texto ela aceitou. */
+  consentAt: string | null;
+  consentVersion: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -112,6 +115,12 @@ export interface Store {
   /** Leads da imobiliária, do mais recente ao mais antigo. */
   listLeads(agencyId: string): Promise<Lead[]>;
   updateLeadStatus(agencyId: string, id: string, status: LeadStatus): Promise<Lead | null>;
+  deleteLead(agencyId: string, id: string): Promise<boolean>;
+  /** Exclui a imobiliária e tudo dela (usuários, imóveis, leads, métricas). */
+  deleteAgency(id: string): Promise<boolean>;
+  /** Retenção: apaga eventos e leads anteriores aos cortes informados. */
+  purgeExpired(cutoffs: { eventsBefore: Date; leadsBefore: Date }): Promise<{ events: number; leads: number }>;
+  ping(): Promise<boolean>;
 }
 
 const now = () => new Date().toISOString();
@@ -236,6 +245,8 @@ export class MemoryStore implements Store {
     const ts = now();
     const lead: Lead = {
       ...input,
+      consentAt: input.consentAt ?? null,
+      consentVersion: input.consentVersion ?? null,
       status: input.status ?? 'new',
       id: randomUUID(),
       createdAt: ts,
@@ -255,6 +266,38 @@ export class MemoryStore implements Store {
     const updated = { ...current, status, updatedAt: now() };
     this.leads.set(id, updated);
     return updated;
+  }
+  async deleteLead(agencyId: string, id: string) {
+    const current = this.leads.get(id);
+    if (!current || current.agencyId !== agencyId) return false;
+    return this.leads.delete(id);
+  }
+  async deleteAgency(id: string) {
+    if (!this.agencies.delete(id)) return false;
+    for (const user of [...this.users.values()]) if (user.agencyId === id) this.users.delete(user.id);
+    for (const property of [...this.properties.values()]) {
+      if (property.agencyId === id) this.properties.delete(property.id);
+    }
+    for (const lead of [...this.leads.values()]) if (lead.agencyId === id) this.leads.delete(lead.id);
+    this.visitEvents = this.visitEvents.filter((e) => e.agencyId !== id);
+    return true;
+  }
+  async purgeExpired(cutoffs: { eventsBefore: Date; leadsBefore: Date }) {
+    const beforeEvents = this.visitEvents.length;
+    this.visitEvents = this.visitEvents.filter(
+      (e) => new Date(e.createdAt).getTime() >= cutoffs.eventsBefore.getTime(),
+    );
+    let leads = 0;
+    for (const lead of [...this.leads.values()]) {
+      if (new Date(lead.createdAt).getTime() < cutoffs.leadsBefore.getTime()) {
+        this.leads.delete(lead.id);
+        leads += 1;
+      }
+    }
+    return { events: beforeEvents - this.visitEvents.length, leads };
+  }
+  async ping() {
+    return true;
   }
 }
 
@@ -315,6 +358,8 @@ CREATE TABLE IF NOT EXISTS leads (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS leads_agency_idx ON leads (agency_id, created_at DESC);
+ALTER TABLE leads ADD COLUMN IF NOT EXISTS consent_at TIMESTAMPTZ;
+ALTER TABLE leads ADD COLUMN IF NOT EXISTS consent_version TEXT;
 `;
 
 type Row = Record<string, unknown>;
@@ -371,6 +416,8 @@ const leadOf = (r: Row): Lead => ({
   message: (r.message as string | null) ?? null,
   source: String(r.source ?? 'direto'),
   status: r.status as LeadStatus,
+  consentAt: r.consent_at ? new Date(r.consent_at as string).toISOString() : null,
+  consentVersion: (r.consent_version as string | null) ?? null,
   createdAt: new Date(r.created_at as string).toISOString(),
   updatedAt: new Date(r.updated_at as string).toISOString(),
 });
@@ -380,7 +427,23 @@ export class PgStore implements Store {
   private ready: Promise<void>;
 
   constructor(connectionString: string) {
-    this.pool = new pg.Pool({ connectionString });
+    // Banco remoto só com TLS verificado; localhost (desenvolvimento) sem TLS.
+    let ssl: { rejectUnauthorized: boolean } | undefined;
+    try {
+      const url = new URL(connectionString);
+      const local = ['localhost', '127.0.0.1', '::1'].includes(url.hostname);
+      if (!local) ssl = { rejectUnauthorized: true };
+    } catch {
+      ssl = { rejectUnauthorized: true };
+    }
+    this.pool = new pg.Pool({
+      connectionString,
+      ssl,
+      max: 10,
+      connectionTimeoutMillis: 10_000,
+      idleTimeoutMillis: 30_000,
+      statement_timeout: 15_000,
+    });
     this.ready = this.pool.query(SCHEMA).then(() => undefined);
   }
 
@@ -547,8 +610,8 @@ export class PgStore implements Store {
     input: Omit<Lead, 'id' | 'createdAt' | 'updatedAt' | 'status'> & { status?: LeadStatus },
   ) {
     const { rows } = await this.q(
-      `INSERT INTO leads (id, agency_id, property_id, name, phone, email, message, source, status)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+      `INSERT INTO leads (id, agency_id, property_id, name, phone, email, message, source, status, consent_at, consent_version)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
       [
         randomUUID(),
         input.agencyId,
@@ -559,6 +622,8 @@ export class PgStore implements Store {
         input.message,
         input.source,
         input.status ?? 'new',
+        input.consentAt ?? null,
+        input.consentVersion ?? null,
       ],
     );
     return leadOf(rows[0]);
@@ -576,5 +641,34 @@ export class PgStore implements Store {
       [agencyId, id, status],
     );
     return rows[0] ? leadOf(rows[0]) : null;
+  }
+  async deleteLead(agencyId: string, id: string) {
+    const { rowCount } = await this.q('DELETE FROM leads WHERE agency_id = $1 AND id = $2', [
+      agencyId,
+      id,
+    ]);
+    return (rowCount ?? 0) > 0;
+  }
+  async deleteAgency(id: string) {
+    // Usuários, imóveis, leads e eventos caem por ON DELETE CASCADE.
+    const { rowCount } = await this.q('DELETE FROM agencies WHERE id = $1', [id]);
+    return (rowCount ?? 0) > 0;
+  }
+  async purgeExpired(cutoffs: { eventsBefore: Date; leadsBefore: Date }) {
+    const events = await this.q('DELETE FROM visit_events WHERE created_at < $1', [
+      cutoffs.eventsBefore.toISOString(),
+    ]);
+    const leads = await this.q('DELETE FROM leads WHERE created_at < $1', [
+      cutoffs.leadsBefore.toISOString(),
+    ]);
+    return { events: events.rowCount ?? 0, leads: leads.rowCount ?? 0 };
+  }
+  async ping() {
+    try {
+      await this.q('SELECT 1');
+      return true;
+    } catch {
+      return false;
+    }
   }
 }

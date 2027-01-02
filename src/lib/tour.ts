@@ -114,12 +114,20 @@ function asNumber(v: unknown, fallback: number): number {
   return typeof v === 'number' && Number.isFinite(v) ? v : fallback;
 }
 
+const SAFE_IMAGE =
+  /^(data:image\/(jpeg|png|webp|gif);base64,[a-zA-Z0-9+/=\s]+|https:\/\/[^\s"'<>]+|\/demo\/[a-z0-9-]+\.svg)$/;
+
+export function isSafeTourImage(value: unknown): value is string {
+  return typeof value === 'string' && (value === '' || SAFE_IMAGE.test(value));
+}
+
 function sanitizeRoom(raw: unknown): Room | null {
   if (!isRecord(raw)) return null;
   if (typeof raw.id !== 'string' || typeof raw.name !== 'string') return null;
-  if (typeof raw.image !== 'string') return null;
+  if (!isSafeTourImage(raw.image)) return null;
   const hotspots: Hotspot[] = Array.isArray(raw.hotspots)
     ? raw.hotspots
+        .slice(0, 40)
         .filter(isRecord)
         .filter((h) => typeof h.targetRoomId === 'string')
         .map((h) => ({
@@ -132,7 +140,7 @@ function sanitizeRoom(raw: unknown): Room | null {
     : [];
   return createRoom({
     id: raw.id,
-    name: raw.name,
+    name: raw.name.slice(0, 160),
     description: typeof raw.description === 'string' ? raw.description : undefined,
     image: raw.image,
     planX: asNumber(raw.planX, 50),
@@ -162,6 +170,7 @@ export function importTour(json: string): Tour {
     throw new Error('O tour está incompleto (nome ou cômodos ausentes).');
   }
   const rooms = raw.rooms
+    .slice(0, 60)
     .map(sanitizeRoom)
     .filter((r): r is Room => r !== null);
   if (rooms.length === 0) {
@@ -173,9 +182,9 @@ export function importTour(json: string): Tour {
   }
   const now = Date.now();
   return createTour({
-    name: raw.name,
+    name: raw.name.slice(0, 160),
     description: typeof raw.description === 'string' ? raw.description : undefined,
-    planImage: typeof raw.planImage === 'string' ? raw.planImage : undefined,
+    planImage: isSafeTourImage(raw.planImage) && raw.planImage ? raw.planImage : undefined,
     rooms,
     createdAt: now,
     updatedAt: now,

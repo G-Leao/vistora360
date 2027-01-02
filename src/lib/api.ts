@@ -308,6 +308,32 @@ export const api = {
     const { leads } = await request<{ leads: LeadInfo[] }>('/leads', {}, token);
     return leads;
   },
+  deleteLead(token: string, id: string) {
+    return request<void>(`/leads/${id}`, { method: 'DELETE' }, token);
+  },
+  /** Exporta os dados da conta em JSON (portabilidade). */
+  async exportAccountData(token: string): Promise<string> {
+    let res: Response;
+    try {
+      res = await fetch(`${API_URL}/auth/export`, {
+        headers: { authorization: `Bearer ${token}` },
+      });
+    } catch {
+      throw new Error('Não foi possível falar com a API. Ela está rodando?');
+    }
+    if (!res.ok) {
+      const body = (await res.json().catch(() => null)) as { error?: string } | null;
+      throw new Error(body?.error ?? `Erro ${res.status} na API.`);
+    }
+    return res.text();
+  },
+  deleteAccount(token: string, password: string) {
+    return request<void>(
+      '/auth/account',
+      { method: 'DELETE', body: JSON.stringify({ password }) },
+      token,
+    );
+  },
   async updateLeadStatus(token: string, id: string, status: LeadStatus): Promise<LeadInfo> {
     const { lead } = await request<{ lead: LeadInfo }>(
       `/leads/${id}`,

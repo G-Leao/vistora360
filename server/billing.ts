@@ -1,4 +1,5 @@
 import type { Plan } from './plans.js';
+import { isMercadoPagoCheckoutUrl } from './security.js';
 
 /**
  * Checkout de assinatura (Fase 3).
@@ -32,7 +33,12 @@ export interface BillingProvider {
   fetchSubscription(providerSubscriptionId: string): Promise<{
     status: string;
     externalReference: string | null;
+    transactionAmount?: number | null;
+    currencyId?: string | null;
+    nextPaymentDate?: string | null;
   } | null>;
+  /** Cancela a recorrência no provedor; sem isso a cobrança continuaria. */
+  cancelSubscription(providerSubscriptionId: string): Promise<void>;
 }
 
 export class DemoBillingProvider implements BillingProvider {
@@ -57,6 +63,10 @@ export class DemoBillingProvider implements BillingProvider {
 
   async fetchSubscription(_providerSubscriptionId: string): Promise<null> {
     return null;
+  }
+
+  async cancelSubscription(_providerSubscriptionId: string): Promise<void> {
+    // Modo demonstração: não existe recorrência para cancelar.
   }
 }
 
@@ -100,8 +110,8 @@ export class MercadoPagoBillingProvider implements BillingProvider {
       throw new Error(`Mercado Pago recusou a criação da assinatura (HTTP ${res.status}).`);
     }
     const body = (await res.json()) as { init_point?: string };
-    if (!body.init_point) {
-      throw new Error('Mercado Pago não devolveu o link de checkout.');
+    if (!body.init_point || !isMercadoPagoCheckoutUrl(body.init_point)) {
+      throw new Error('Mercado Pago não devolveu um link de checkout válido.');
     }
     return {
       mode: 'mercado_pago',
@@ -117,11 +127,36 @@ export class MercadoPagoBillingProvider implements BillingProvider {
       { headers: { authorization: `Bearer ${this.accessToken}` } },
     );
     if (!res.ok) return null;
-    const body = (await res.json()) as { status?: string; external_reference?: string };
+    const body = (await res.json()) as {
+      status?: string;
+      external_reference?: string;
+      next_payment_date?: string;
+      auto_recurring?: { transaction_amount?: number; currency_id?: string };
+    };
     return {
       status: body.status ?? 'unknown',
       externalReference: body.external_reference ?? null,
+      transactionAmount: body.auto_recurring?.transaction_amount ?? null,
+      currencyId: body.auto_recurring?.currency_id ?? null,
+      nextPaymentDate: body.next_payment_date ?? null,
     };
+  }
+
+  async cancelSubscription(providerSubscriptionId: string): Promise<void> {
+    const res = await this.fetchFn(
+      `https://api.mercadopago.com/preapproval/${encodeURIComponent(providerSubscriptionId)}`,
+      {
+        method: 'PUT',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${this.accessToken}`,
+        },
+        body: JSON.stringify({ status: 'cancelled' }),
+      },
+    );
+    if (!res.ok) {
+      throw new Error(`Mercado Pago não confirmou o cancelamento (HTTP ${res.status}).`);
+    }
   }
 }
 

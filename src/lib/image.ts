@@ -8,8 +8,12 @@ export function readImageFile(
   quality = 0.82,
 ): Promise<string> {
   return new Promise((resolve, reject) => {
-    if (!file.type.startsWith('image/')) {
-      reject(new Error('Selecione um arquivo de imagem.'));
+    if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(file.type)) {
+      reject(new Error('Selecione uma imagem JPG, PNG, WebP ou GIF.'));
+      return;
+    }
+    if (file.size > 15_000_000) {
+      reject(new Error('Imagem grande demais (máximo 15 MB).'));
       return;
     }
     const url = URL.createObjectURL(file);

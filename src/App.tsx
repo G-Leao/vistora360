@@ -21,9 +21,11 @@ import Panel from './components/Panel';
 import Viewer from './components/Viewer';
 import Editor from './components/Editor';
 import PublicTour from './components/PublicTour';
+import Legal from './components/Legal';
 
 type Screen =
   | { kind: 'public'; slug: string }
+  | { kind: 'legal'; page: 'privacidade' | 'termos' }
   | { kind: 'library' }
   | { kind: 'panel' }
   | { kind: 'viewer'; tourId: string; source: 'local' | 'panel' }
@@ -33,7 +35,10 @@ export default function App() {
   const [tours, setTours] = useState<Tour[]>(() => loadTours());
   const [screen, setScreen] = useState<Screen>(() => {
     const match = window.location.pathname.match(/^\/tour\/([^/]+)\/?$/);
-    return match ? { kind: 'public', slug: decodeURIComponent(match[1]) } : { kind: 'library' };
+    if (match) return { kind: 'public', slug: decodeURIComponent(match[1]) };
+    if (window.location.pathname === '/privacidade') return { kind: 'legal', page: 'privacidade' };
+    if (window.location.pathname === '/termos') return { kind: 'legal', page: 'termos' };
+    return { kind: 'library' };
   });
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<number | undefined>(undefined);
@@ -251,6 +256,23 @@ export default function App() {
     if (!session) return;
     const result = await api.checkout(session.token, planId);
     if (result.checkoutUrl) {
+      // Só segue para checkout HTTPS do Mercado Pago; outro destino é recusado.
+      let allowed = false;
+      try {
+        const url = new URL(result.checkoutUrl);
+        allowed =
+          url.protocol === 'https:' &&
+          (url.hostname === 'mercadopago.com.br' ||
+            url.hostname.endsWith('.mercadopago.com.br') ||
+            url.hostname === 'mercadopago.com' ||
+            url.hostname.endsWith('.mercadopago.com'));
+      } catch {
+        allowed = false;
+      }
+      if (!allowed) {
+        notify('Link de checkout inválido. Nada foi cobrado.');
+        return;
+      }
       window.location.href = result.checkoutUrl;
       return;
     }
@@ -275,6 +297,28 @@ export default function App() {
           ? `Lead de ${lead.name} arquivado.`
           : `Lead de ${lead.name} reaberto.`,
     );
+  }
+
+  async function handleDeleteLead(lead: LeadInfo) {
+    if (!session) return;
+    await api.deleteLead(session.token, lead.id);
+    setLeads((prev) => prev.filter((l) => l.id !== lead.id));
+    notify(`Contato de ${lead.name} excluído.`);
+  }
+
+  async function handleExportAccount() {
+    if (!session) return;
+    const json = await api.exportAccountData(session.token);
+    const stamp = new Date().toISOString().slice(0, 10);
+    downloadTextFile(`vistora360-meus-dados-${stamp}.json`, json, 'application/json');
+    notify('Dados da conta baixados em JSON.');
+  }
+
+  async function handleDeleteAccount(password: string) {
+    if (!session) return;
+    await api.deleteAccount(session.token, password);
+    handleLogout();
+    notify('Conta excluída. Imóveis, leads e métricas foram apagados.');
   }
 
   function handleMetricsPeriod(period: MetricsPeriod) {
@@ -322,7 +366,9 @@ export default function App() {
 
   return (
     <>
-      {screen.kind === 'public' ? (
+      {screen.kind === 'legal' ? (
+        <Legal page={screen.page} />
+      ) : screen.kind === 'public' ? (
         <PublicTour slug={screen.slug} />
       ) : screen.kind === 'panel' ? (
         <Panel
@@ -345,6 +391,9 @@ export default function App() {
           onExportLeads={handleExportLeads}
           leads={leads}
           onLeadStatus={handleLeadStatus}
+          onDeleteLead={handleDeleteLead}
+          onExportAccount={handleExportAccount}
+          onDeleteAccount={handleDeleteAccount}
           onCheckout={handleCheckout}
           onCancelSubscription={handleCancelSubscription}
           notify={notify}

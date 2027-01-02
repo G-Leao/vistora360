@@ -69,6 +69,9 @@ interface Props {
   onExportLeads: (status: LeadStatus | 'all') => Promise<void>;
   leads: LeadInfo[];
   onLeadStatus: (lead: LeadInfo, status: LeadStatus) => Promise<void>;
+  onDeleteLead: (lead: LeadInfo) => Promise<void>;
+  onExportAccount: () => Promise<void>;
+  onDeleteAccount: (password: string) => Promise<void>;
   onCheckout: (planId: string) => Promise<void>;
   onCancelSubscription: () => Promise<void>;
   notify: (msg: string) => void;
@@ -95,6 +98,9 @@ export default function Panel({
   onExportLeads,
   leads,
   onLeadStatus,
+  onDeleteLead,
+  onExportAccount,
+  onDeleteAccount,
   onCheckout,
   onCancelSubscription,
   notify,
@@ -114,6 +120,8 @@ export default function Panel({
   const [leadFilter, setLeadFilter] = useState<'all' | LeadStatus>('all');
   const [leadBusy, setLeadBusy] = useState<string | null>(null);
   const [exportBusy, setExportBusy] = useState(false);
+  const [accountPassword, setAccountPassword] = useState('');
+  const [accountBusy, setAccountBusy] = useState(false);
   if (session?.agency && contactLoadedFor !== session.agency.id) {
     setContactLoadedFor(session.agency.id);
     setContactEmail(session.agency.contactEmail ?? '');
@@ -200,7 +208,7 @@ export default function Panel({
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 required
-                minLength={mode === 'register' ? 8 : 1}
+                minLength={mode === 'register' ? 10 : 1}
                 autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
               />
             </label>
@@ -213,7 +221,10 @@ export default function Panel({
               {busy ? 'Aguarde…' : mode === 'login' ? 'Entrar no painel' : 'Criar conta da imobiliária'}
             </button>
             <p className="panel-hint">
-              Para testar localmente: demo@vistora360.dev / Demo@2026 (API em modo demo).
+              {mode === 'register'
+                ? 'Ao criar a conta, você aceita os termos de uso e a política de privacidade.'
+                : 'Conta de demonstração existe apenas no ambiente local de desenvolvimento.'}{' '}
+              <a href="/termos">Termos</a> · <a href="/privacidade">Privacidade</a>
             </p>
           </form>
           <button className="btn ghost" onClick={onBackToLocal} style={{ marginTop: 18 }}>
@@ -633,6 +644,24 @@ export default function Panel({
                             <RotateCcw size={15} /> Reabrir
                           </button>
                         )}
+                        <button
+                          className="btn small ghost"
+                          disabled={busy}
+                          onClick={() => {
+                            setLeadBusy(lead.id);
+                            void onDeleteLead(lead)
+                              .catch((err: unknown) =>
+                                notify(
+                                  err instanceof Error
+                                    ? err.message
+                                    : 'Não foi possível excluir o lead.',
+                                ),
+                              )
+                              .finally(() => setLeadBusy(null));
+                          }}
+                        >
+                          <Trash2 size={15} /> Excluir contato
+                        </button>
                       </div>
                     </article>
                   );
@@ -714,7 +743,7 @@ export default function Panel({
                       key={plan.id}
                       className={plan.highlighted ? 'plan-card highlighted' : 'plan-card'}
                     >
-                      {plan.highlighted && <span className="plan-badge">Mais escolhido</span>}
+                      {plan.highlighted && <span className="plan-badge">Para carteira ativa</span>}
                       <h3>{plan.name}</h3>
                       <p className="plan-tagline">{plan.tagline}</p>
                       <p className="plan-price">
@@ -761,6 +790,56 @@ export default function Panel({
           )}
         </section>
         <section className="panel-contact">
+          <h2>Meus dados</h2>
+          <p className="panel-hint">
+            Baixe os dados da conta em JSON ou exclua a conta com tudo que ela guarda (imóveis,
+            leads e métricas). A exclusão pede a senha e não tem volta. Veja a{' '}
+            <a href="/privacidade">política de privacidade</a> e os <a href="/termos">termos</a>.
+          </p>
+          <div className="btn-row">
+            <button
+              className="btn small"
+              disabled={accountBusy}
+              onClick={() => {
+                setAccountBusy(true);
+                void onExportAccount()
+                  .catch((err: unknown) =>
+                    notify(err instanceof Error ? err.message : 'Não foi possível exportar.'),
+                  )
+                  .finally(() => setAccountBusy(false));
+              }}
+            >
+              <Download size={15} /> Baixar meus dados
+            </button>
+          </div>
+          <form
+            className="panel-contact-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              setAccountBusy(true);
+              void onDeleteAccount(accountPassword)
+                .catch((err: unknown) =>
+                  notify(err instanceof Error ? err.message : 'Não foi possível excluir a conta.'),
+                )
+                .finally(() => setAccountBusy(false));
+            }}
+          >
+            <label>
+              Senha para excluir a conta
+              <input
+                type="password"
+                value={accountPassword}
+                onChange={(e) => setAccountPassword(e.target.value)}
+                autoComplete="current-password"
+                required
+              />
+            </label>
+            <button className="btn small ghost" type="submit" disabled={accountBusy || !accountPassword}>
+              <Trash2 size={15} /> Excluir minha conta
+            </button>
+          </form>
+        </section>
+        <section className="panel-contact">
           <h2>Contato público da imobiliária</h2>
           <p className="panel-hint">
             É o contato que aparece na página pública de cada tour publicado.
@@ -804,7 +883,8 @@ export default function Panel({
         </section>
       </main>
       <footer className="library-footer">
-        Vistora360 · painel da imobiliária · publique o tour e cole o link no anúncio
+        Vistora360 · painel da imobiliária · <a href="/privacidade">Privacidade</a> ·{' '}
+        <a href="/termos">Termos</a>
       </footer>
     </div>
   );

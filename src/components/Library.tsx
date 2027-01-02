@@ -149,7 +149,8 @@ export default function Library({
       </main>
 
       <footer className="library-footer">
-        Vistora360 · seus tours ficam salvos neste aparelho · exporte para compartilhar
+        Vistora360 · seus tours ficam salvos neste aparelho · <a href="/privacidade">Privacidade</a>{' '}
+        · <a href="/termos">Termos</a>
       </footer>
     </div>
   );
